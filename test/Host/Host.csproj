@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RestorePackagesPath>$(MSBuildProjectDirectory)/../../companions/desktop/.nuget/packages</RestorePackagesPath>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../companions/desktop/src/BlackPearl.Core/BlackPearl.Core.csproj" />
+    <Compile Include="../../companions/desktop/src/BlackPearl.Desktop/PhoneLibrary.cs" />
+  </ItemGroup>
+</Project>

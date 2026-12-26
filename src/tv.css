@@ -1,0 +1,381 @@
+@font-face {
+  font-family: Source;
+  src: url('/SourceSerif4.ttf');
+}
+* {
+  box-sizing: border-box;
+  scrollbar-width: none;
+}
+::-webkit-scrollbar {
+  display: none;
+}
+html,
+body,
+#app {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+body {
+  background: #0f1311;
+  color: #eaf0eb;
+  font:
+    1.55vw/1.43 Arial,
+    sans-serif;
+}
+main {
+  padding: 2.2vh 4.5vw 5vh;
+}
+h1,
+h2,
+.brand {
+  font-family: Source, Georgia, serif;
+  font-weight: 600;
+  line-height: 1.12;
+  letter-spacing: -0.035em;
+}
+h1 {
+  margin: 2.4vh 0;
+  font-size: 3.4vw;
+}
+h2 {
+  font-size: 2.15vw;
+  margin: 1.9vh 0;
+}
+p,
+.card > span:last-child,
+label {
+  color: #acbcb1;
+}
+button,
+input {
+  color: inherit;
+  font:
+    600 1.38vw/1.2 Arial,
+    sans-serif;
+  background: #242d27;
+  border: 0;
+  border-radius: 2vw;
+  padding: 1.55vh 1.5vw;
+  margin: 0.6vh 0.55vw 0.6vh 0;
+  scroll-margin: 2vh 1vw;
+}
+button {
+  cursor: pointer;
+}
+button:hover,
+.active {
+  background: #2d4734;
+  color: #c4eeca;
+}
+button:disabled {
+  opacity: 0.38;
+}
+:focus {
+  outline: 0.21vw solid #f4fff7;
+  outline-offset: 0.22vw;
+}
+button:focus,
+.primary {
+  background: #a9e5b3;
+  color: #0a2510;
+}
+input {
+  border-radius: 0.75vw;
+  background: #1a221e;
+  font-weight: 400;
+  min-width: 38vw;
+  padding: 1.9vh 1.4vw;
+}
+label {
+  display: block;
+  margin: 2vh 0 2.6vh;
+  font-size: 1.36vw;
+}
+label input {
+  display: block;
+  color: white;
+  width: 100%;
+  margin-top: 1vh;
+}
+.brand,
+.heading,
+header,
+.timeline,
+.setup,
+.detail {
+  display: flex;
+  align-items: center;
+}
+.brand {
+  font-size: 2.05vw;
+  white-space: nowrap;
+}
+.brand img {
+  width: 2.8vw;
+  margin-right: 0.75vw;
+}
+header {
+  height: 12vh;
+  padding: 0 4.5vw;
+  border-bottom: 1px solid #2a332d;
+}
+header .brand,
+.heading h1 {
+  margin-right: auto;
+}
+header button {
+  background: transparent;
+  color: #aab6af;
+  padding: 1.36vh 1.1vw;
+}
+.setup,
+.detail {
+  height: 100%;
+  padding: 6vh 8vw;
+  background: radial-gradient(ellipse at 84% 47%, #233c32 0%, #111915 42%, #0f1311 76%);
+  justify-content: space-between;
+}
+.setup > div {
+  max-width: 46vw;
+}
+.setup h1,
+.detail h1 {
+  font-size: 4.1vw;
+  margin: 4vh 0 2.5vh;
+}
+.setup p {
+  font-size: 1.53vw;
+  margin: 1.8vh 0 3vh;
+}
+.setup code {
+  display: block;
+  color: #c1edc8;
+  max-width: 35vw;
+  font: 2.1vw/1.7 monospace;
+  letter-spacing: 0.07em;
+  margin: 3vh 0;
+}
+.qr {
+  width: 28vw;
+  border-radius: 1.2vw;
+  image-rendering: pixelated;
+}
+.logo {
+  width: 24vw;
+  filter: drop-shadow(0 2vw 4vw #07130d);
+}
+.library {
+  height: 88vh;
+  overflow-y: auto;
+}
+.library input {
+  margin: 2vh 1vw 2vh 0;
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 3.1vh 1.5vw;
+  padding: 2vh 0.6vw;
+}
+.rail {
+  display: flex;
+  overflow-x: auto;
+  padding: 1.4vh 0.6vw;
+}
+.rail .card {
+  flex: 0 0 13.6vw;
+  margin-right: 1.55vw;
+}
+section {
+  margin-bottom: 4vh;
+}
+.card {
+  min-width: 0;
+  font-weight: 400;
+  display: block;
+  text-align: left;
+  margin: 0;
+  padding: 0;
+  border-radius: 0.8vw;
+  background: transparent;
+}
+.art {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding-top: 145%;
+  background: linear-gradient(140deg, #284136, #262337);
+  border-radius: 0.7vw;
+  overflow: hidden;
+}
+.art img,
+.art b {
+  position: absolute;
+  inset: 0;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.art b {
+  font: 6vw Source;
+  color: #b5d6c1;
+  display: grid;
+  place-items: center;
+}
+.art small,
+.art i {
+  position: absolute;
+  bottom: 0.6vw;
+  left: 0.6vw;
+  padding: 0.28vw 0.52vw;
+  border-radius: 0.38vw;
+  background: #000c;
+  color: white;
+  font-size: 1.09vw;
+}
+.art i {
+  left: auto;
+  right: 0.6vw;
+  bottom: auto;
+  top: 0.6vw;
+  background: #9fd4a8;
+  color: #0e2a15;
+}
+.card strong,
+.card > span:last-child {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  margin: 0.55vw 0.4vw 0.2vw;
+}
+.card > span:last-child {
+  font-size: 1.12vw;
+  margin: 0.3vw 0.4vw 0.65vw;
+}
+.card:focus > span:last-child {
+  color: #23482b;
+}
+.detail > .art {
+  width: 24vw;
+  flex-shrink: 0;
+  height: 35vw;
+  padding: 0;
+  margin-right: 5vw;
+  box-shadow: 0 2vw 6vw #0008;
+}
+.detail > div {
+  flex: 1;
+  min-width: 0;
+  max-height: 86vh;
+  padding: 0.75vw;
+  margin-left: -0.75vw;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.detail p {
+  max-height: 30vh;
+  overflow: auto;
+}
+.detail p:focus {
+  outline-offset: -0.21vw;
+}
+.detail h1 {
+  font-size: 3.5vw;
+}
+video,
+.loading {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  background: black;
+}
+.dock,
+.caption,
+.toast,
+aside {
+  position: fixed;
+}
+.dock {
+  bottom: 0;
+  width: 100%;
+  padding: 12vh 4vw 5vh;
+  background: linear-gradient(transparent, #000e 54%);
+}
+.dock button {
+  font-size: 1.24vw;
+  padding: 1.45vh 1.08vw;
+}
+.timeline {
+  margin-bottom: 1.6vh;
+  font-variant-numeric: tabular-nums;
+}
+progress {
+  flex: 1;
+  margin: 0 1.4vw;
+  height: 0.7vh;
+  accent-color: #a9e5b3;
+}
+.caption {
+  white-space: pre-line;
+  bottom: 6vh;
+  text-align: center;
+  font-size: 2.45vw;
+  left: 9%;
+  width: 82%;
+  text-shadow:
+    0 0.12vw 0.23vw #000,
+    0 0 0.28vw #000;
+}
+.raised {
+  bottom: 31vh;
+}
+aside {
+  top: 5vh;
+  right: 4vw;
+  width: 35vw;
+  max-height: 90vh;
+  background: #151a17fa;
+  box-shadow: 0 2vw 6vw #0008;
+  padding: 2vw;
+  border-radius: 1vw;
+  overflow: auto;
+}
+aside h2 {
+  text-transform: capitalize;
+}
+aside button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  margin: 1.6vh 0;
+}
+.loading {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+}
+.toast {
+  top: 4vh;
+  right: 4vw;
+  font-size: 1.34vw;
+  background: #eaf0eb;
+  color: #0f1311;
+  max-width: 44vw;
+  border-radius: 0.7vw;
+  padding: 1.5vh 1.5vw;
+  box-shadow: 0 0.6vw 1.6vw #0006;
+}
+footer {
+  margin: 3vh 0;
+}
+footer span {
+  margin-left: 1vw;
+}

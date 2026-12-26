@@ -1,0 +1,28 @@
+{
+  "name": "blackpearl-tizen",
+  "version": "0.1.0",
+  "description": "BlackPearl for Samsung Tizen TVs",
+  "scripts": {
+    "build": "tsc && vite build && node tools/bundle.mjs",
+    "test": "npm run build && dotnet build test/Host && node --test test/*.test.mjs",
+    "package": "pwsh -NoProfile -File tools/package.ps1",
+    "format": "prettier --write src tools/*.mjs test/*.mjs vite.config.ts"
+  },
+  "type": "module",
+  "dependencies": {
+    "hls.js": "^1.7.5",
+    "preact": "^11.3.0",
+    "qrcode": "^1.5.4"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "@types/qrcode": "^1.5.6",
+    "esbuild": "^0.25.12",
+    "fflate": "^0.8.4",
+    "playwright": "^1.56.1",
+    "prettier": "^3.10.3",
+    "typescript": "^5.9.3",
+    "vite": "^6.4.1"
+  },
+  "private": true
+}

@@ -1,0 +1,1191 @@
+diff --git a/PHONE-REMOTE.md b/PHONE-REMOTE.md
+index 935f6e4..b15a17a 100644
+--- a/PHONE-REMOTE.md
++++ b/PHONE-REMOTE.md
+@@ -730,3 +730,14 @@ session and a phone by the first 8 characters of their random ids, and never hol
+ | `remote-media-link` | A media link (see "Media links"): `opened` (and whether it replaced one by its number), `connected` with its path and how long it took, `closed` with why (`phone`, `failed`, `disconnected`, `closed`, `channel-closed`, `unreadable-offer`) |
+ | `remote-lan` | The home-network listener: `started` (its port, whether it moved from the one it tried first, `any` or `loopback`, how many addresses it gives phones), `waiting` (for the other BlackPearl process to let go of the port), `busy` (every port taken), `stopped`; `opened` and `closed` for each connection (a short random id, the reason, whether it proved itself); `refused`, once per reason a minute (`too-many-connections`, `too-many-from-address`, `bad-request`, `wrong-pc`, `protocol`, `too-large`, `rate`, `unproven`), with `evicted` and `superseded` among the reasons connections close; `port-not-saved` when the port couldn't be remembered; and `firewall` when what Windows Firewall decided changes (`allowed`, `off`, `blocked`, `undecided`, `unknown`, the network's category, and other firewalls Windows lists). No addresses. |
+ | `phone-read-failed`, `phone-resource-missing` | A read on `media-v1` failed, with the kind of resource; and why the PC had nothing for it (`no-video`, `other-video`, `not-converted`, `other-stream`, `no-such-piece`, `no-such-sound-piece`, `no-such-subtitle`, `unreadable-subtitle`, `no-converter`, `unknown-picture`, `missing-file`, `unreadable:<error>`, `malformed`) |
++
++## Samsung TV on the home network
++
++A host with `tv-targets-v1` supports a separate TV role. The TV uses the PC's LAN `/remote` WebSocket, the `remote-tv` greeting and the same signed LAN signaling and WebRTC data channels as a phone. It shows a random 16-byte code in hex, also encoded as `blackpearl://tv?v=1&code=…`. A user enters the code on the PC or authorizes it from a paired phone. A two-minute, one-use TV invitation is separate from phone pairing. The TV keeps its individual pairing credential in Samsung WidgetData where available.
++
++The PC associates `television` and `controlTv` with the stored pairing. Both default to false for old records. A phone needs the PC's TV permission and a direct home connection. A TV may browse, list queues, watch, request artwork and its own stream pieces, save progress and stop streaming. Its optional edit permission controls manual watched marks and Continue watching changes. TV credentials cannot control the desktop player or pair other clients.
++
++* `tv-enroll` takes `code`. `tv-targets` returns `done` with `targets`, each with `id`, `name` and, when active, a current `session` and `state`. A TV reports `tv-state` with increasing `revision`, `state`, `version` and `idle` every 1.5 seconds. The host expires a display after 12 seconds of silence.
++* `tv-command` takes `id`, `session`, `action` and `value`. `play` carries an item ID, optional `positionMs` and optional `queue` with `id` and `index`. Other actions are `toggle`, `seek`, `skip`, `previous`, `next`, `stop`, `loop`, `audio`, `subtitle`, `key` and `search`. Position, duration and offsets are milliseconds.
++* The host forwards a per-request token in `controller`. The TV returns `tv-result` with that token, `request` and an optional `error`. For play, it waits for playback to start. The host verifies the target and requesting session and answers the phone with `done` or `error` and `target`. A disconnected phone leaves TV playback running.
++* A locally enrolled Windows PC may send `tv-prepare` only after checking a signed release. The TV responds with `tv-ready` and the matching `nonce` only when foreground and idle. A package install uses local SDK tools and never travels over the playback channel. `tv-update-error` clears the installation screen if the session is still active.
+diff --git a/lib/app_model.dart b/lib/app_model.dart
+index b771a81..e46463c 100644
+--- a/lib/app_model.dart
++++ b/lib/app_model.dart
+@@ -337,7 +337,9 @@ class AppModel extends ChangeNotifier {
+     final String text;
+     bool? playing;
+     NowPlaying? media;
+-    if (status.isConnected) {
++    if (connection.tv.active) {
++      text = 'TV remote · ${connection.tv.name}';
++    } else if (status.isConnected) {
+       final listening = _sound?.on ?? false;
+       if (state != null && state.media && listening) {
+         text = '${state.title.isEmpty ? 'Video' : state.title} · sound on this phone';
+@@ -376,7 +378,16 @@ class AppModel extends ChangeNotifier {
+     }));
+   }
+ 
++  void tvTargetChanged() {
++    _volumeWaiting = null;
++    _volumeTimer?.cancel();
++    _volumeTimer = null;
++    _syncBackground();
++    notifyListeners();
++  }
++
+   void _backgroundAction(String action, [int? value]) {
++    if (_linkKept?.tv.active == true && action != 'disconnect') return;
+     switch (action) {
+       case 'toggle' || 'play' || 'pause' || 'next' || 'previous':
+         // The PC the notification names: during a pairing attempt, the one kept for it.
+diff --git a/lib/connection/remote_link.dart b/lib/connection/remote_link.dart
+index b9fb561..534fe2b 100644
+--- a/lib/connection/remote_link.dart
++++ b/lib/connection/remote_link.dart
+@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
+ import '../protocol/remote_state.dart';
+ import 'media_channel.dart';
+ import 'transport.dart';
++import 'tv_controller.dart';
+ 
+ enum LinkPhase {
+   /// Opening the room server connection.
+@@ -58,6 +59,15 @@ class RemoteRequestException implements Exception {
+ 
+ /// What the screens talk to: the real connection, or a stand-in for previews and tests.
+ abstract class RemoteLink extends ChangeNotifier {
++  TvController? _tv;
++  TvController get tv => _tv ??= TvController(this);
++
++  @override
++  void dispose() {
++    _tv?.dispose();
++    super.dispose();
++  }
++
+   String get pcName;
+   LinkStatus get status;
+ 
+diff --git a/lib/connection/tv_controller.dart b/lib/connection/tv_controller.dart
+new file mode 100644
+index 0000000..d95c466
+--- /dev/null
++++ b/lib/connection/tv_controller.dart
+@@ -0,0 +1,116 @@
++import 'dart:async';
++
++import 'package:flutter/foundation.dart';
++
++import '../protocol/library.dart' show QueueRef;
++import 'remote_link.dart';
++
++typedef TvData = Map<String, dynamic>;
++
++/// Per library connection. An expired session may never inherit a queued command.
++class TvController extends ChangeNotifier {
++  TvController(this.link);
++  final RemoteLink link;
++  // The position ticks every poll. Only refresh the library when a viewing
++  // ends, pauses or changes title, so scrolling lists stay put during playback.
++  final libraryChanges = ValueNotifier<int>(0);
++  bool get supported => link.features.contains('tv-targets-v1');
++  List<TvData> targets = [];
++  String? selected;
++  String? _name;
++  String? error;
++  bool _disposed = false;
++  Timer? _timer;
++  Future<void>? _loading;
++  TvData? get target => targets.where((v) => v['id'] == selected).firstOrNull;
++  bool get online => link.status.isConnected && target?['session'] is String;
++  String get name => _name ?? 'TV';
++  TvData get state => target?['state'] as TvData? ?? const {};
++  // Playback state originates on a paired display. Ignore invalid packets before
++  // widgets or sliders consume track indexes, loop modes and durations.
++  static bool _validTarget(TvData value) {
++    if (value['id'] is! String || value['name'] is! String) return false;
++    final state = value['state'];
++    if (state == null) return true;
++    if (state is! TvData || state['title'] != null && state['title'] is! String) return false;
++    if (state['loop'] != null && !const <int>[0, 1, 2].contains(state['loop'])) return false;
++    for (final field in ['position', 'duration', 'audioId', 'subtitleId', 'loop']) {
++      if (state[field] != null && state[field] is! int) return false;
++    }
++    for (final kind in ['audio', 'subtitle']) {
++      final tracks = state[kind];
++      if (tracks != null && (tracks is! List || tracks.any((v) => v is! TvData || v['id'] is! int || v['name'] is! String))) return false;
++    }
++    return true;
++  }
++
++  bool get active => selected != null;
++
++  void choose(TvData? tv) {
++    selected = tv?['id'] as String?;
++    _name = tv?['name'] as String?;
++    _timer?.cancel();
++    if (active) _timer = Timer.periodic(const Duration(seconds: 2), (_) => refresh());
++    notifyListeners();
++  }
++
++  Future<void> refresh() => _loading ??= _poll().whenComplete(() => _loading = null);
++
++  Future<void> _poll() async {
++    try {
++      if (!link.status.isConnected) throw const RemoteRequestException('offline', 'PC disconnected');
++      final result = await link.ask('tv-targets', {}, timeout: const Duration(seconds: 5), polled: true);
++      if (_disposed) return;
++      final before = state;
++      targets = (result['targets'] as List).whereType<TvData>().where(_validTarget).toList();
++      final after = state;
++      if (before['id'] != null && (before['id'] != after['id'] || (before['playing'] == true && after['playing'] == false))) {
++        libraryChanges.value++;
++      }
++      error = null;
++    } catch (e) {
++      targets = [];
++      error = e.toString();
++    }
++    if (!_disposed) notifyListeners();
++  }
++
++  // Let the PC resolve normal resume from its latest saved progress. The
++  // library card can predate an entire TV viewing. Handoff sends its own time.
++  Future<void> playTitle(String id, {bool fromStart = false, QueueRef? queue}) => command('play', {
++    'id': id,
++    if (fromStart) 'positionMs': 0,
++    if (queue != null) 'queue': {'id': queue.id, 'index': queue.index},
++  });
++
++  Future<void> command(String action, [Object? value]) async {
++    final session = target?['session'];
++    if (!online) throw RemoteRequestException('offline', error ?? 'Open BlackPearl on $name.');
++    final response = await link.ask('tv-command', {
++      'id': selected,
++      'session': session,
++      'action': action,
++      'value': value,
++    }, timeout: Duration(seconds: const {'play', 'audio', 'subtitle', 'next', 'previous'}.contains(action) ? 120 : 6));
++    if (response['target'] != session || target?['session'] != session) {
++      throw const RemoteRequestException('changed', 'TV session changed. Check the TV before trying again.');
++    }
++    unawaited(refresh());
++  }
++
++  static String? codeFrom(String input) {
++    final uri = Uri.tryParse(input);
++    final code = uri?.scheme == 'blackpearl' && uri?.host == 'tv' && uri?.queryParameters['v'] == '1'
++        ? uri?.queryParameters['code']
++        : input.replaceAll(RegExp(r'[\s-]'), '');
++    return code != null && RegExp(r'^[A-Fa-f0-9]{32}$').hasMatch(code) ? code.toLowerCase() : null;
++  }
++
++  @override
++  void dispose() {
++    _disposed = true;
++    libraryChanges.dispose();
++    _timer?.cancel();
++    super.dispose();
++  }
++}
+diff --git a/lib/playback/phone_playback.dart b/lib/playback/phone_playback.dart
+index b37a642..9180b40 100644
+--- a/lib/playback/phone_playback.dart
++++ b/lib/playback/phone_playback.dart
+@@ -1972,6 +1972,27 @@ class PhonePlayback extends ChangeNotifier implements AudioUser {
+     return null;
+   }
+ 
++  // Keep the phone player until the TV confirms its first frame. A failed request leaves it resumable.
++  Future<void> continueOnTv() async {
++    final item = _stream;
++    final current = _player;
++    final target = link.tv.target?['session'];
++    if (item == null || current == null) throw const RemoteRequestException('loading', 'Wait for the video to start.');
++    if (target == null) throw const RemoteRequestException('offline', 'Open BlackPearl on the TV first.');
++    _endUpNext();
++    audio?.stayPaused(this);
++    await current.pause();
++    if (_stream != item || link.tv.target?['session'] != target) {
++      throw const RemoteRequestException('changed', 'Playback or TV changed. Try again.');
++    }
++    await link.tv.command('play', {
++      'id': item.id,
++      'positionMs': _stalledAt ?? _positionOf(current),
++      if (item.queue != null) 'queue': {'id': item.queue!.id, 'index': item.queue!.index},
++    });
++    if (_stream == item) _handedOver = true;
++  }
++
+   bool _handedOver = false;
+ 
+   /// Stops playing on the phone, saving where it got to. Call it once the player is off screen: libmpv's picture
+diff --git a/lib/ui/home_shell.dart b/lib/ui/home_shell.dart
+index e843c4e..fc3a022 100644
+--- a/lib/ui/home_shell.dart
++++ b/lib/ui/home_shell.dart
+@@ -16,6 +16,7 @@ import 'remote_screen.dart';
+ import 'search_screen.dart';
+ import 'settings_screen.dart';
+ import 'theme.dart';
++import 'tv_remote.dart';
+ 
+ /// The app once a PC is chosen: Remote, Library, Search and Settings tabs.
+ class HomeShell extends StatefulWidget {
+@@ -75,6 +76,15 @@ class _HomeShellState extends State<HomeShell> {
+   /// Bumped when the phone's player closes or the PC starts a title, so the Library shows the new resume points.
+   final ValueNotifier<int> _playbackChanged = ValueNotifier(0);
+ 
++  // Keep the same notifier for open library, queue and search pages across PC switches.
++  void _tvPlaybackChanged() => _playbackChanged.value++;
++
++  @override
++  void initState() {
++    super.initState();
++    link.tv.libraryChanges.addListener(_tvPlaybackChanged);
++  }
++
+   /// Bumped when the Library tab is tapped while it shows: its list goes back to the top.
+   final ValueNotifier<int> _libraryTop = ValueNotifier(0);
+ 
+@@ -93,6 +103,7 @@ class _HomeShellState extends State<HomeShell> {
+     final hosted = _hostedPlayback;
+     if (hosted != null && identical(_host?.playback, hosted)) unawaited(_host?.close());
+     _host?.stopFollowingBottomBar(link);
++    link.tv.libraryChanges.removeListener(_tvPlaybackChanged);
+     _playbackChanged.dispose();
+     _libraryTop.dispose();
+     _searchChosen.dispose();
+@@ -127,6 +138,8 @@ class _HomeShellState extends State<HomeShell> {
+     super.didUpdateWidget(oldWidget);
+     // Another PC: the video of the last one went with its link.
+     if (!identical(oldWidget.connection, widget.connection)) {
++      oldWidget.connection.tv.libraryChanges.removeListener(_tvPlaybackChanged);
++      link.tv.libraryChanges.addListener(_tvPlaybackChanged);
+       _host?.stopFollowingBottomBar(oldWidget.connection);
+       _host?.followBottomBar(link, () => MiniRemoteBar.shows(link));
+     }
+@@ -162,15 +175,71 @@ class _HomeShellState extends State<HomeShell> {
+     );
+   }
+ 
++  Future<void> _chooseDisplay(String id) async {
++    final source = link;
++    final tv = source.tv;
++    if (id == 'pc' || id == 'phone') {
++      tv.choose(null);
++      await widget.model.settings.setPlayOnPc(id == 'pc');
++    } else {
++      final target = tv.targets.where((item) => item['id'] == id).firstOrNull;
++      if (target == null) return;
++      tv.choose(target);
++    }
++    if (!mounted || link != source) return;
++    widget.model.tvTargetChanged();
++    _playbackChanged.value++;
++    if (_tab == HomeShell.remoteTab) {
++      setState(() {});
++    } else {
++      _showTab(HomeShell.remoteTab);
++    }
++  }
++
++  Future<void> _handoff() async {
++    final source = link;
++    final item = playback?.stream;
++    try {
++      await playback?.continueOnTv();
++      if (mounted && link == source && playback?.stream == item) await _host?.close();
++    } catch (e) {
++      if (mounted) _say(e.toString());
++    }
++  }
++
+   late final LibraryActions _actions = LibraryActions(
++    playOnTv: (entry, {bool fromStart = false, QueueRef? queue}) async {
++      final source = link;
++      if (!source.tv.active) return 'Choose a TV first.';
++      try {
++        await source.tv.playTitle(entry.id, fromStart: fromStart, queue: queue);
++      } catch (e) {
++        return e.toString();
++      }
++      if (mounted && link == source && source.tv.active) {
++        await _host?.close();
++        if (!mounted || link != source) return null;
++        _showRemote();
++        _playbackChanged.value++;
++      }
++      return null;
++    },
+     openRemote: _showRemote,
+     // Where a video was started last is where the play buttons on lists start the next one.
+     prefersPc: () => widget.model.settings.playOnPc,
+     watchHere: (entry, {bool fromStart = false, QueueRef? queue}) {
++      if (link.tv.active) {
++        link.tv.choose(null);
++        widget.model.tvTargetChanged();
++      }
+       unawaited(widget.model.settings.setPlayOnPc(false));
+       return _openPlayer((playback) => playback.watch(entry.id, startAt: fromStart ? 0 : null, queue: queue));
+     },
+     playOnPc: (entry, {bool fromStart = false, QueueRef? queue}) async {
++      if (link.tv.active) {
++        link.tv.choose(null);
++        widget.model.tvTargetChanged();
++      }
+       unawaited(widget.model.settings.setPlayOnPc(true));
+       // The PC plays it now: the phone's video, in its small window, stops.
+       await _host?.close();
+@@ -234,19 +303,28 @@ class _HomeShellState extends State<HomeShell> {
+         });
+       }
+     }
++    final localPlayer = playback;
++    Widget tvRemote() => TvRemote(
++      tv: link.tv,
++      openLibrary: () => _showTab(HomeShell.libraryTab),
++      handoff: localPlayer?.stream != null ? _handoff : null,
++    );
+     final tabs = [
+-      RemoteScreen(
+-        link: link,
+-        sound: widget.model.sound,
+-        onChoosePc: widget.onChoosePc,
+-        onPairAgain: widget.onPairAgain,
+-        onWatchHere: playback == null ? null : (id) => _openPlayer((playback) => playback.watch(id, takeOver: true)),
+-        onBrowseLibrary: () => _showTab(HomeShell.libraryTab),
+-        // From the screen that says nothing is playing: the title starts on the PC, and the Remote stays in front.
+-        onPlayOnPc: (entry) => _actions.playOnPc(entry),
+-        changed: _playbackChanged,
+-        active: _tab == HomeShell.remoteTab,
+-      ),
++      if (link.tv.active)
++        localPlayer == null ? tvRemote() : ListenableBuilder(listenable: localPlayer, builder: (_, _) => tvRemote())
++      else
++        RemoteScreen(
++          link: link,
++          sound: widget.model.sound,
++          onChoosePc: widget.onChoosePc,
++          onPairAgain: widget.onPairAgain,
++          onWatchHere: playback == null ? null : (id) => _openPlayer((playback) => playback.watch(id, takeOver: true)),
++          onBrowseLibrary: () => _showTab(HomeShell.libraryTab),
++          // From the screen that says nothing is playing: the title starts on the PC, and the Remote stays in front.
++          onPlayOnPc: (entry) => _actions.playOnPc(entry),
++          changed: _playbackChanged,
++          active: _tab == HomeShell.remoteTab,
++        ),
+       LibraryScreen(
+         link: link,
+         actions: _actions,
+@@ -269,6 +347,23 @@ class _HomeShellState extends State<HomeShell> {
+           children: [
+             // Away from the Remote, what the PC plays keeps its play buttons within reach.
+             if (_tab != HomeShell.remoteTab) MiniRemoteBar(link: link, onOpen: () => _showTab(HomeShell.remoteTab), safeBottom: false),
++            ListenableBuilder(
++              listenable: link,
++              builder: (context, _) {
++                if (!link.tv.supported && !link.tv.active) return const SizedBox.shrink();
++                return TextButton.icon(
++                  onPressed: () => chooseDisplay(context, link.tv, _chooseDisplay),
++                  icon: const Icon(Icons.tv, size: 18),
++                  label: Text(
++                    link.tv.active
++                        ? 'Play on · ${link.tv.name}'
++                        : 'Play on · ${widget.model.settings.playOnPc ? link.pcName : "This phone"}',
++                    maxLines: 1,
++                    overflow: TextOverflow.ellipsis,
++                  ),
++                );
++              },
++            ),
+             AppTabBar(
+               index: _tab,
+               onSelect: (index) {
+diff --git a/lib/ui/library_screen.dart b/lib/ui/library_screen.dart
+index 0786711..e5e5d6c 100644
+--- a/lib/ui/library_screen.dart
++++ b/lib/ui/library_screen.dart
+@@ -20,7 +20,15 @@ import 'theme.dart';
+ 
+ /// What the library screens do with a title: play it here, or start it on the PC.
+ class LibraryActions {
+-  const LibraryActions({required this.watchHere, required this.playOnPc, this.markWatched, this.hideContinue, this.openRemote, this.prefersPc});
++  const LibraryActions({
++    required this.watchHere,
++    required this.playOnPc,
++    this.markWatched,
++    this.hideContinue,
++    this.openRemote,
++    this.prefersPc,
++    this.playOnTv,
++  });
+ 
+   /// Shows the Remote tab, from a page above the tabs; null where there is none to show.
+   final VoidCallback? openRemote;
+@@ -34,6 +42,8 @@ class LibraryActions {
+   /// Starts [entry] on the PC, as part of [queue] when given; returns why it couldn't, or null.
+   final Future<String?> Function(LibraryEntry entry, {bool fromStart, QueueRef? queue}) playOnPc;
+ 
++  final Future<String?> Function(LibraryEntry entry, {bool fromStart, QueueRef? queue})? playOnTv;
++
+   /// Marks [entry] watched or unwatched on the PC: a film or an episode, or all of a show's or a season's episodes when
+   /// [level] says so (`series` or `season`, with [season]). Returns why it couldn't, or null. Null where the lists can't
+   /// show the change.
+@@ -47,6 +57,10 @@ class LibraryActions {
+   LibraryActions inQueue(QueueRef list) => LibraryActions(
+     watchHere: (entry, {bool fromStart = false, QueueRef? queue}) => watchHere(entry, fromStart: fromStart, queue: queue ?? list.at(entry.index)),
+     playOnPc: (entry, {bool fromStart = false, QueueRef? queue}) => playOnPc(entry, fromStart: fromStart, queue: queue ?? list.at(entry.index)),
++    playOnTv: playOnTv == null
++        ? null
++        : (entry, {bool fromStart = false, QueueRef? queue}) =>
++              playOnTv!(entry, fromStart: fromStart, queue: queue ?? list.at(entry.index)),
+     markWatched: markWatched,
+     hideContinue: hideContinue,
+     openRemote: openRemote,
+@@ -55,11 +69,12 @@ class LibraryActions {
+ }
+ 
+ /// Where a list's play button starts a video.
+-enum PlayTarget { phone, pc }
++enum PlayTarget { phone, pc, tv }
+ 
+ /// Where a play button on a list starts a video now: the place used last when the PC offers both, the one it offers
+ /// otherwise, or null when it offers neither.
+ PlayTarget? quickPlayTarget(RemoteLink link, LibraryActions actions) {
++  if (link.tv.active) return actions.playOnTv == null ? null : PlayTarget.tv;
+   final phone = link.features.contains('watch');
+   final pc = link.status.isConnected && link.canStart;
+   if (phone && pc) return (actions.prefersPc?.call() ?? false) ? PlayTarget.pc : PlayTarget.phone;
+@@ -76,7 +91,7 @@ Future<void> quickPlay(BuildContext context, {required RemoteLink link, required
+     return;
+   }
+   final messenger = ScaffoldMessenger.maybeOf(context);
+-  final error = await actions.playOnPc(entry);
++  final error = target == PlayTarget.tv ? await actions.playOnTv!(entry) : await actions.playOnPc(entry);
+   if (error != null) {
+     messenger
+       ?..hideCurrentSnackBar()
+@@ -194,6 +209,11 @@ Future<void> showQuickActions(BuildContext context, {required RemoteLink link, r
+               ),
+               if (canWatch)
+                 row(Icons.phone_android_rounded, resume ? 'Resume on phone · ${formatClock(entry.positionMs)}' : 'Play on phone', () => actions.watchHere(entry)),
++              if (entry.playable && link.tv.active && actions.playOnTv != null)
++                row(Icons.tv, 'Play on ${link.tv.name}', () async {
++                  final error = await actions.playOnTv!(entry);
++                  if (error != null) say(error);
++                }),
+               if (canStart)
+                 row(Icons.desktop_windows_outlined, 'Play on ${link.pcName}', () async {
+                   final error = await actions.playOnPc(entry);
+@@ -2020,14 +2040,26 @@ class _EpisodeRow extends StatelessWidget {
+                     tapArea: Pebble.fingertip,
+                     enabled: onPlay != null || starting,
+                     onTap: onPlay == null ? null : () => onPlay!(entry),
+-                    semanticLabel: target == PlayTarget.pc ? 'Play ${entry.title} on ${link.pcName}' : 'Play ${entry.title} on this phone',
++                    semanticLabel: target == PlayTarget.tv
++                        ? 'Play ${entry.title} on ${link.tv.name}'
++                        : target == PlayTarget.pc
++                        ? 'Play ${entry.title} on ${link.pcName}'
++                        : 'Play ${entry.title} on this phone',
+                     child: starting
+                         ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Palette.ink))
+                         : Row(
+                             mainAxisSize: MainAxisSize.min,
+                             children: [
+                               const Icon(Icons.play_arrow_rounded, size: 20),
+-                              Icon(target == PlayTarget.pc ? Icons.desktop_windows_outlined : Icons.phone_android_rounded, size: 13, color: Palette.muted),
++                              Icon(
++                                target == PlayTarget.tv
++                                    ? Icons.tv
++                                    : target == PlayTarget.pc
++                                    ? Icons.desktop_windows_outlined
++                                    : Icons.phone_android_rounded,
++                                size: 13,
++                                color: Palette.muted,
++                              ),
+                             ],
+                           ),
+                   ),
+@@ -2092,14 +2124,18 @@ class _TitleSheetState extends State<_TitleSheet> {
+     await widget.actions.watchHere(entry, fromStart: fromStart);
+   }
+ 
+-  Future<void> _pc() async {
++  Future<void> _pc({bool tv = false, bool fromStart = false}) async {
+     setState(() {
+       _busy = true;
+       _error = null;
+     });
+     // With the mark as saved from this sheet: the PC starts a title just marked watched from its start, and keeps the
+     // resume point of one just marked unwatched.
+-    final error = await widget.actions.playOnPc(entry.withPlayback(positionMs: entry.positionMs, watched: _watched));
++    final play = tv ? widget.actions.playOnTv! : widget.actions.playOnPc;
++    final error = await play(
++      entry.withPlayback(positionMs: entry.positionMs, watched: _watched),
++      fromStart: fromStart,
++    );
+     if (!mounted) return;
+     if (error == null) {
+       // Closed already, when the pages under it closed for the Remote: once more would close those under them.
+@@ -2224,6 +2260,17 @@ class _TitleSheetState extends State<_TitleSheet> {
+             ] else if (!entry.playable)
+               const Text('This title has no file to play.', style: TextStyle(color: Palette.muted))
+             else ...[
++              if (link.tv.active && widget.actions.playOnTv != null) ...[
++                PebbleButton(
++                  label: '${resume ? "Resume" : "Play"} on ${link.tv.name}',
++                  icon: Icons.tv,
++                  lit: true,
++                  onTap: _busy ? null : () => _pc(tv: true),
++                ),
++                if (resume)
++                  TextButton(onPressed: _busy ? null : () => _pc(tv: true, fromStart: true), child: const Text('Start over on TV')),
++                const SizedBox(height: 10),
++              ],
+               if (!canWatch)
+                 const Padding(
+                   padding: EdgeInsets.only(bottom: 10),
+diff --git a/lib/ui/mini_remote_bar.dart b/lib/ui/mini_remote_bar.dart
+index 0bc1d9f..831da6a 100644
+--- a/lib/ui/mini_remote_bar.dart
++++ b/lib/ui/mini_remote_bar.dart
+@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
+ import '../connection/remote_link.dart';
+ import 'pebbles.dart';
+ import 'theme.dart';
++import 'tv_remote.dart';
+ 
+ /// What the PC plays, with its play buttons, for the screens that aren't the Remote: above the tab bar on Library and
+ /// Settings, and at the bottom of the pages that cover the tabs. A tap on the title opens the Remote.
+@@ -15,7 +16,7 @@ class MiniRemoteBar extends StatelessWidget {
+   final bool safeBottom;
+ 
+   /// Whether there is anything to show: the PC is connected and plays a video.
+-  static bool shows(RemoteLink link) => link.status.isConnected && (link.state?.media ?? false);
++  static bool shows(RemoteLink link) => link.tv.active || link.status.isConnected && (link.state?.media ?? false);
+ 
+   /// The bar for the Scaffold of a page above the tabs, or null while there is nothing to show: the page then keeps
+   /// the bottom of the screen, and its inset, to itself.
+@@ -26,6 +27,38 @@ class MiniRemoteBar extends StatelessWidget {
+   Widget build(BuildContext context) => ListenableBuilder(
+     listenable: link,
+     builder: (context, _) {
++      final tv = link.tv;
++      if (tv.active) {
++        return ListenableBuilder(
++          listenable: tv,
++          builder: (context, _) => SafeArea(
++            top: false,
++            bottom: safeBottom,
++            child: Row(
++              children: [
++                Expanded(
++                  child: TextButton(
++                    onPressed: onOpen,
++                    child: Text(
++                      '${tv.name} · ${tv.online ? tv.state['title'] ?? "Remote" : "Offline"}',
++                      maxLines: 1,
++                      overflow: TextOverflow.ellipsis,
++                    ),
++                  ),
++                ),
++                if (tv.online && tv.state['id'] != null) ...[
++                  IconButton(onPressed: () => tvAction(context, tv, 'skip', -10000), icon: const Icon(Icons.replay_10)),
++                  IconButton(
++                    onPressed: () => tvAction(context, tv, 'toggle'),
++                    icon: Icon(tv.state['playing'] == true ? Icons.pause : Icons.play_arrow),
++                  ),
++                  IconButton(onPressed: () => tvAction(context, tv, 'skip', 10000), icon: const Icon(Icons.forward_10)),
++                ],
++              ],
++            ),
++          ),
++        );
++      }
+       final state = link.state;
+       if (state == null || !shows(link)) return const SizedBox.shrink();
+       final can = state.canControl;
+diff --git a/lib/ui/queue_widgets.dart b/lib/ui/queue_widgets.dart
+index cd1493b..209a6c3 100644
+--- a/lib/ui/queue_widgets.dart
++++ b/lib/ui/queue_widgets.dart
+@@ -532,12 +532,12 @@ class _QueueScreenState extends State<QueueScreen> {
+ 
+   Future<void> _playHere(LibraryEntry entry) => _actions.watchHere(entry);
+ 
+-  Future<void> _playOnPc(LibraryEntry entry) async {
++  Future<void> _playOnPc(LibraryEntry entry, {bool tv = false}) async {
+     setState(() {
+       _busy = true;
+       _error = null;
+     });
+-    final error = await _actions.playOnPc(entry);
++    final error = tv ? await _actions.playOnTv!(entry) : await _actions.playOnPc(entry);
+     if (!mounted) return;
+     setState(() {
+       _busy = false;
+@@ -611,6 +611,13 @@ class _QueueScreenState extends State<QueueScreen> {
+                             style: const TextStyle(fontSize: 13.5, color: Palette.muted),
+                           ),
+                           const SizedBox(height: 10),
++                          if (link.tv.active && _actions.playOnTv != null)
++                            PebbleButton(
++                              label: 'Play on ${link.tv.name}',
++                              icon: Icons.tv,
++                              lit: true,
++                              onTap: _busy ? null : () => _playOnPc(next, tv: true),
++                            ),
+                           Row(
+                             children: [
+                               if (canWatch) ...[
+diff --git a/lib/ui/tv_remote.dart b/lib/ui/tv_remote.dart
+new file mode 100644
+index 0000000..318dd35
+--- /dev/null
++++ b/lib/ui/tv_remote.dart
+@@ -0,0 +1,267 @@
++import 'dart:async';
++
++import 'package:material_ui/material_ui.dart';
++import 'package:mobile_scanner/mobile_scanner.dart';
++
++import '../connection/tv_controller.dart';
++import '../protocol/remote_state.dart' show formatClock;
++import 'pairing_screen.dart' show cameraScanningAvailable;
++import 'theme.dart';
++
++Future<void> tvAction(BuildContext context, TvController tv, String action, [Object? value]) async {
++  try {
++    await tv.command(action, value);
++  } catch (e) {
++    if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
++  }
++}
++
++Future<void> chooseDisplay(BuildContext context, TvController tv, Future<void> Function(String) choose) async {
++  unawaited(tv.refresh());
++  await showModalBottomSheet<void>(
++    context: context,
++    isScrollControlled: true,
++    useSafeArea: true,
++    builder: (sheet) {
++      Future<void> pick(String id) async {
++        Navigator.pop(sheet);
++        await choose(id);
++      }
++
++      return SafeArea(
++        child: SingleChildScrollView(
++          child: ListenableBuilder(
++            listenable: tv,
++            builder: (context, _) => Column(
++              mainAxisSize: MainAxisSize.min,
++              crossAxisAlignment: CrossAxisAlignment.stretch,
++              children: [
++                Padding(
++                  padding: const EdgeInsets.all(20),
++                  child: Text('Play on', style: display(24)),
++                ),
++                ListTile(leading: const Icon(Icons.phone_android), title: const Text('This phone'), onTap: () => pick('phone')),
++                ListTile(leading: const Icon(Icons.desktop_windows), title: Text(tv.link.pcName), onTap: () => pick('pc')),
++                for (final item in tv.targets)
++                  ListTile(
++                    leading: const Icon(Icons.tv),
++                    title: Text(item['name'] as String),
++                    subtitle: Text(item['session'] == null ? 'Open BlackPearl on the TV' : 'Connected'),
++                    trailing: tv.selected == item['id'] ? const Icon(Icons.check) : null,
++                    onTap: () => pick(item['id'] as String),
++                  ),
++                if (tv.error != null)
++                  Padding(
++                    padding: const EdgeInsets.all(16),
++                    child: Text(tv.error!, style: const TextStyle(color: Palette.muted)),
++                  ),
++                ListTile(
++                  leading: const Icon(Icons.qr_code_scanner),
++                  title: const Text('Pair a TV'),
++                  onTap: () async {
++                    final value = await Navigator.of(context).push<String>(MaterialPageRoute(builder: (_) => const _TvCode()));
++                    if (value == null || !context.mounted) return;
++                    try {
++                      await tv.link.ask('tv-enroll', {'code': value});
++                      if (!context.mounted) return;
++                      Navigator.pop(context);
++                      if (sheet.mounted) {
++                        ScaffoldMessenger.of(sheet)
++                            .showSnackBar(const SnackBar(content: Text('Approved. Choose the TV under Play on once it connects.')));
++                      }
++                    } catch (e) {
++                      if (context.mounted) {
++                        await showDialog<void>(
++                          context: context,
++                          builder: (d) => AlertDialog(
++                            content: Text(e.toString()),
++                            actions: [TextButton(onPressed: () => Navigator.pop(d), child: const Text('OK'))],
++                          ),
++                        );
++                      }
++                    }
++                  },
++                ),
++                ListTile(leading: const Icon(Icons.refresh), title: const Text('Refresh TVs'), onTap: tv.refresh),
++              ],
++            ),
++          ),
++        ),
++      );
++    },
++  );
++}
++
++class _TvCode extends StatefulWidget {
++  const _TvCode();
++  @override
++  State<_TvCode> createState() => _TvCodeState();
++}
++
++class _TvCodeState extends State<_TvCode> {
++  bool used = false;
++  String? error;
++  void submit(String? input) {
++    if (used || !mounted || input == null) return;
++    final code = TvController.codeFrom(input);
++    if (code == null) {
++      setState(() => error = 'Use the code shown by BlackPearl on your TV.');
++      return;
++    }
++    used = true;
++    Navigator.pop(context, code);
++  }
++
++  @override
++  Widget build(BuildContext context) => Scaffold(
++    appBar: AppBar(title: const Text('Pair a TV')),
++    body: ListView(
++      padding: const EdgeInsets.all(20),
++      children: [
++        const Text('Open BlackPearl on the TV. Enter your PC address there, then scan the QR code to give the TV access to this library.'),
++        const SizedBox(height: 20),
++        if (cameraScanningAvailable)
++          AspectRatio(aspectRatio: 1, child: MobileScanner(onDetect: (capture) => submit(capture.barcodes.firstOrNull?.rawValue))),
++        TextField(
++          decoration: InputDecoration(labelText: 'Or type the pairing code and press Done', errorText: error),
++          onSubmitted: submit,
++          textInputAction: TextInputAction.done,
++          autocorrect: false,
++        ),
++      ],
++    ),
++  );
++}
++
++class TvRemote extends StatefulWidget {
++  const TvRemote({super.key, required this.tv, required this.openLibrary, this.handoff});
++  final TvController tv;
++  final VoidCallback openLibrary;
++  final Future<void> Function()? handoff;
++  @override
++  State<TvRemote> createState() => _TvRemoteState();
++}
++
++class _TvRemoteState extends State<TvRemote> {
++  double? drag;
++  bool transferring = false;
++
++  Future<void> _handoff() async {
++    if (transferring) return;
++    setState(() => transferring = true);
++    try {
++      await widget.handoff?.call();
++    } finally {
++      if (mounted) setState(() => transferring = false);
++    }
++  }
++
++  @override
++  Widget build(BuildContext context) {
++    final tv = widget.tv;
++    return SafeArea(
++      child: ListenableBuilder(
++        listenable: tv,
++        builder: (context, _) {
++          final s = tv.state;
++          final duration = (s['duration'] as num? ?? 0).toDouble();
++          final position = (s['position'] as num? ?? 0).toDouble();
++          final playing = s['playing'] == true;
++          final video = s['id'] != null;
++          Widget button(String label, IconData icon, String action, [Object? value]) => IconButton(
++            icon: Icon(icon),
++            tooltip: label,
++            iconSize: 28,
++            onPressed: tv.online ? () => tvAction(context, tv, action, value) : null,
++          );
++          Widget pad(String key, IconData icon) => button(key, icon, 'key', key);
++          Widget row(List<Widget> children) => Row(mainAxisAlignment: MainAxisAlignment.center, children: children);
++          return ListView(
++            padding: const EdgeInsets.fromLTRB(18, 24, 18, 24),
++            children: [
++              Text(tv.name, style: display(27), textAlign: TextAlign.center),
++              const SizedBox(height: 12),
++              if (!tv.online) ...[
++                Text(tv.error ?? 'Open BlackPearl on the TV to reconnect.', textAlign: TextAlign.center),
++                TextButton(onPressed: tv.refresh, child: const Text('Try again')),
++              ] else ...[
++                if (widget.handoff != null)
++                  FilledButton(onPressed: transferring ? null : _handoff, child: Text(transferring ? 'Starting on TV…' : 'Continue on TV')),
++                if (s['loading'] == true)
++                  const LinearProgressIndicator()
++                else if (video) ...[
++                  Text(s['title'] as String? ?? '', style: display(20), textAlign: TextAlign.center),
++                  if (duration > 0)
++                    Slider(
++                      max: duration,
++                      value: (drag ?? position).clamp(0.0, duration),
++                      onChanged: (v) => setState(() => drag = v),
++                      onChangeEnd: (v) {
++                        setState(() => drag = null);
++                        tvAction(context, tv, 'seek', v.round());
++                      },
++                    ),
++                  if (duration > 0)
++                    Padding(
++                      padding: const EdgeInsets.symmetric(horizontal: 15),
++                      child: Row(
++                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
++                        children: [
++                          Text(formatClock((drag ?? position).round()), style: const TextStyle(color: Palette.muted)),
++                          Text(formatClock(duration.round()), style: const TextStyle(color: Palette.muted)),
++                        ],
++                      ),
++                    ),
++                  const SizedBox(height: 8),
++                  row([
++                    button('Previous', Icons.skip_previous, 'previous'),
++                    button('Back 10 seconds', Icons.replay_10, 'skip', -10000),
++                    button(playing ? 'Pause' : 'Play', playing ? Icons.pause : Icons.play_arrow, 'toggle'),
++                    button('Forward 10 seconds', Icons.forward_10, 'skip', 10000),
++                    button('Next', Icons.skip_next, 'next'),
++                  ]),
++                  row([
++                    button('Stop', Icons.stop, 'stop'),
++                    button(
++                      'Loop ${['off', 'all', 'one'][(s['loop'] as int?) ?? 0]}',
++                      s['loop'] == 2 ? Icons.repeat_one : Icons.repeat,
++                      'loop',
++                    ),
++                    for (final kind in ['audio', 'subtitle'])
++                      PopupMenuButton<int>(
++                        enabled: (s[kind] as List? ?? const []).isNotEmpty,
++                        tooltip: kind == 'audio' ? 'Audio' : 'Subtitles',
++                        icon: Icon(kind == 'audio' ? Icons.audiotrack : Icons.subtitles),
++                        initialValue: s['${kind}Id'] as int?,
++                        onSelected: (id) => tvAction(context, tv, kind, id),
++                        itemBuilder: (_) => [
++                          if (kind == 'subtitle') const PopupMenuItem(value: -1, child: Text('Off')),
++                          for (final track in (s[kind] as List? ?? const []).whereType<TvData>())
++                            PopupMenuItem(value: track['id'] as int, child: Text(track['name'] as String)),
++                        ],
++                      ),
++                  ]),
++                ] else
++                  TextField(
++                    maxLength: 100,
++                    textInputAction: TextInputAction.search,
++                    decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: 'Search on TV'),
++                    onSubmitted: (v) => tvAction(context, tv, 'search', v),
++                  ),
++                const SizedBox(height: 18),
++                row([pad('Up', Icons.keyboard_arrow_up)]),
++                row([
++                  pad('Left', Icons.keyboard_arrow_left),
++                  FilledButton(onPressed: () => tvAction(context, tv, 'key', 'OK'), child: const Text('OK')),
++                  pad('Right', Icons.keyboard_arrow_right),
++                ]),
++                row([pad('Down', Icons.keyboard_arrow_down)]),
++                row([pad('Back', Icons.arrow_back), TextButton(onPressed: widget.openLibrary, child: const Text('Browse library'))]),
++              ],
++            ],
++          );
++        },
++      ),
++    );
++  }
++}
+diff --git a/test/playback_test.dart b/test/playback_test.dart
+index 685d234..1ad5a8e 100644
+--- a/test/playback_test.dart
++++ b/test/playback_test.dart
+@@ -1142,6 +1142,38 @@ void main() {
+     });
+   });
+ 
++  test('Continue on TV keeps the paused phone if startup fails and sends the actual position on retry', () async {
++    final pc = link();
++    final player = _FakePlayer()..durationMs = 600000;
++    final playback = PhonePlayback(link: pc, createPlayer: () => player);
++    addTearDown(pc.dispose);
++    addTearDown(playback.dispose);
++    pc.answer = (type, fields) async => {'type': 'stream', 'id': 'film', 'kind': 'file', 'resource': 'file/film', 'length': 1000, 'durationMs': 600000};
++    await playback.watch('film');
++    player.positionMs = 61000;
++    player.positions.add(const Duration(milliseconds: 61000));
++    await pumpEventQueue();
++    final target = {'id': 'display', 'name': 'TV', 'session': 'current'};
++    pc.tv.targets = [target];
++    pc.tv.choose(target);
++    pc.answer = (type, fields) async => throw const RemoteRequestException('tv', 'No playback');
++    await expectLater(playback.continueOnTv(), throwsA(isA<RemoteRequestException>()));
++    expect(player.playing, isFalse);
++    expect(playback.stream?.id, 'film');
++    final started = Completer<Map<String, dynamic>>();
++    pc.answer = (type, fields) async => type == 'tv-command' ? started.future : {'targets': [target]};
++    final moving = playback.continueOnTv();
++    await pumpEventQueue();
++    expect(pc.asked.last.$1, 'tv-command');
++    expect(pc.asked.last.$2['value'], {'id': 'film', 'positionMs': 61000});
++    expect(playback.active, isTrue);
++    started.complete({'target': 'current'});
++    await moving;
++    await playback.stop();
++    expect(playback.active, isFalse);
++    expect(pc.sent, isEmpty);
++  });
++
+   test('Continue on PC: the stream the PC ends before it answers asks for nothing again', () async {
+     final pc = link();
+     final player = _FakePlayer()..durationMs = 600000;
+diff --git a/test/tv_remote_test.dart b/test/tv_remote_test.dart
+new file mode 100644
+index 0000000..2f60664
+--- /dev/null
++++ b/test/tv_remote_test.dart
+@@ -0,0 +1,217 @@
++import 'dart:async';
++import 'dart:io';
++import 'dart:ui' as ui;
++
++import 'package:blackpearl_mobile/connection/remote_link.dart';
++import 'package:blackpearl_mobile/connection/tv_controller.dart';
++import 'package:blackpearl_mobile/debug/preview.dart';
++import 'package:blackpearl_mobile/protocol/library.dart' show QueueRef;
++import 'package:blackpearl_mobile/ui/theme.dart';
++import 'package:blackpearl_mobile/ui/tv_remote.dart';
++import 'package:flutter/services.dart' show FontLoader;
++import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
++import 'package:flutter_test/flutter_test.dart';
++import 'package:material_ui/material_ui.dart';
++
++void main() {
++  late FakeRemoteLink link;
++  late TvController tv;
++  final target = <String, dynamic>{
++    'id': 'tv1',
++    'name': 'Living room TV',
++    'session': 'active',
++    'state': {
++      'id': 'item',
++      'title': 'Tidal light',
++      'playing': true,
++      'position': 30000,
++      'duration': 85000,
++      'loop': 0,
++      'audio': [
++        {'id': 1, 'name': 'English'},
++      ],
++    },
++  };
++  setUp(() {
++    link = FakeRemoteLink(pcName: 'Studio', status: const LinkStatus(LinkPhase.connected))
++      ..offered = {'tv-targets-v1'}
++      ..answer = (type, fields) async => type == 'tv-targets'
++          ? {
++              'targets': [target],
++            }
++          : {'target': 'active'};
++    tv = link.tv;
++  });
++  tearDown(() => link.dispose());
++
++  test('TV code accepts the app URI and manual groups, rejects a phone invitation', () {
++    const code = '1234567890abcdef1234567890abcdef';
++    expect(TvController.codeFrom('blackpearl://tv?v=1&code=$code'), code);
++    expect(TvController.codeFrom('12345678-90abcdef 1234567890ABCDEF'), code);
++    expect(TvController.codeFrom('blackpearl://pair?v=1&code=$code'), isNull);
++    expect(TvController.codeFrom('blackpearl://tv?v=2&code=$code'), isNull);
++    expect(TvController.codeFrom('abcd'), isNull);
++  });
++
++  test('normal TV playback lets the PC resume and start over explicitly selects zero', () async {
++    await tv.refresh();
++    tv.choose(tv.targets.single);
++    const queue = QueueRef(id: 'evening', name: 'Evening', index: 3);
++    await tv.playTitle('video', queue: queue);
++    await tv.playTitle('video', fromStart: true);
++    final plays = link.asked.where((r) => r.$1 == 'tv-command').map((r) => r.$2['value']);
++    expect(plays, [
++      {
++        'id': 'video',
++        'queue': {'id': 'evening', 'index': 3},
++      },
++      {'id': 'video', 'positionMs': 0},
++    ]);
++  });
++
++  test('TV pauses, autoplay and stops refresh lists while position ticks do not', () async {
++    await tv.refresh();
++    tv.choose(tv.targets.single);
++    Future<void> update(String? id, bool playing, int position) async {
++      link.answer = (_, _) async => {
++        'targets': [
++          {
++            ...target,
++            'state': {'id': id, 'playing': playing, 'position': position},
++          },
++        ],
++      };
++      await tv.refresh();
++    }
++
++    await update('item', true, 32000);
++    expect(tv.libraryChanges.value, 0);
++    await update('item', false, 34000);
++    expect(tv.libraryChanges.value, 1);
++    await update('item', true, 36000);
++    await update('next', true, 0);
++    expect(tv.libraryChanges.value, 2);
++    await update(null, false, 0);
++    expect(tv.libraryChanges.value, 3);
++  });
++
++  testWidgets('only one handoff is requested while the TV starts playing', (tester) async {
++    await tv.refresh();
++    tv.choose(tv.targets.single);
++    var sent = 0;
++    final started = Completer<void>();
++    await tester.pumpWidget(
++      MaterialApp(
++        home: Scaffold(
++          body: TvRemote(
++            tv: tv,
++            openLibrary: () {},
++            handoff: () {
++              sent++;
++              return started.future;
++            },
++          ),
++        ),
++      ),
++    );
++    await tester.tap(find.text('Continue on TV'));
++    await tester.pump();
++    await tester.tap(find.text('Starting on TV…'));
++    expect(sent, 1);
++    started.complete();
++    await tester.pumpAndSettle();
++    expect(find.text('Continue on TV'), findsOneWidget);
++    tv.choose(null);
++  });
++
++  test('commands address a specific session and reject late replies', () async {
++    await tv.refresh();
++    expect(tv.supported, isTrue);
++    tv.choose(tv.targets.single);
++    final reply = Completer<TvData>();
++    link.answer = (_, _) => reply.future;
++    final request = tv.command('seek', 1500);
++    expect(link.asked.last.$1, 'tv-command');
++    expect(link.asked.last.$2, {'id': 'tv1', 'session': 'active', 'action': 'seek', 'value': 1500});
++    tv.choose(null);
++    reply.complete({'target': 'active'});
++    await expectLater(request, throwsA(isA<RemoteRequestException>()));
++    expect(link.sent, isEmpty);
++  });
++
++  test('disconnection prevents commands, never falls back to the PC', () async {
++    await tv.refresh();
++    tv.choose(tv.targets.single);
++    link.status = const LinkStatus(LinkPhase.failed);
++    await tv.refresh();
++    expect(tv.online, isFalse);
++    await expectLater(tv.command('toggle'), throwsA(isA<RemoteRequestException>()));
++    expect(link.asked.length, 1);
++    expect(link.sent, isEmpty);
++  });
++
++  testWidgets('small phone remote sends pause, D-pad and audio and reflects going offline', (tester) async {
++    tester.view.physicalSize = const Size(320, 680);
++    tester.view.devicePixelRatio = 1;
++    addTearDown(tester.view.resetPhysicalSize);
++    addTearDown(tester.view.resetDevicePixelRatio);
++    await tv.refresh();
++    tv.choose(tv.targets.single);
++    final fonts = Platform.environment['TV_TEST_FONTS'];
++    if (fonts != null) {
++      await tester.runAsync(() async {
++        for (final font in {
++          'Roboto': '$fonts/Roboto-Regular.ttf',
++          'MaterialIcons': '$fonts/MaterialIcons-Regular.otf',
++          'SourceSerif4': 'assets/fonts/SourceSerif4.ttf',
++        }.entries) {
++          final loader = FontLoader(font.key)..addFont(File(font.value).readAsBytes().then((bytes) => bytes.buffer.asByteData()));
++          await loader.load();
++        }
++      });
++    }
++    final key = GlobalKey();
++    await tester.pumpWidget(
++      RepaintBoundary(
++        key: key,
++        child: MaterialApp(
++          debugShowCheckedModeBanner: false,
++          theme: buildTheme(),
++          home: Scaffold(
++            body: TvRemote(tv: tv, openLibrary: () {}),
++          ),
++        ),
++      ),
++    );
++    await tester.pumpAndSettle();
++    expect(find.text('Tidal light'), findsOneWidget);
++    final capture = Platform.environment['TV_REMOTE_CAPTURE'];
++    if (capture != null) {
++      final box = key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
++      await tester.runAsync(() async {
++        final image = await box.toImage();
++        final data = await image.toByteData(format: ui.ImageByteFormat.png);
++        File(capture).writeAsBytesSync(data!.buffer.asUint8List());
++        image.dispose();
++      });
++    }
++    await tester.tap(find.byTooltip('Pause'));
++    await tester.pumpAndSettle();
++    await tester.tap(find.text('OK'));
++    await tester.pumpAndSettle();
++    await tester.tap(find.byTooltip('Audio'));
++    await tester.pumpAndSettle();
++    await tester.tap(find.text('English'));
++    await tester.pumpAndSettle();
++    expect(link.asked.where((a) => a.$1 == 'tv-command').map((a) => (a.$2['action'], a.$2['value'])), [
++      ('toggle', null),
++      ('key', 'OK'),
++      ('audio', 1),
++    ]);
++    link.status = const LinkStatus(LinkPhase.failed);
++    await tv.refresh();
++    await tester.pump();
++    expect(find.text('Try again'), findsOneWidget);
++    tv.choose(null);
++  });
++}

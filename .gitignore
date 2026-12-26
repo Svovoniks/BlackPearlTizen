@@ -1,0 +1,16 @@
+companions/
+.tools/
+artifacts/
+dist/
+node_modules/
+*.wgt
+*.p12
+*.pem
+*.key
+**/bin/
+**/obj/
+*.pfx
+*.jks
+*.keystore
+.env
+.env.*
