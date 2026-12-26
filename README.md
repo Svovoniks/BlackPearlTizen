@@ -52,7 +52,7 @@ From a checkout, run `./install.ps1` or `bash install.sh` with the same options 
 
 ## Connect your library
 
-The TV app lives in this repository. For TV hosting use [BlackPearl for Windows](https://github.com/Svovoniks/BlackPearl/pull/126) with TV support, and for optional phone control use [BlackPearl Mobile](https://github.com/Svovoniks/BlackPearlMobile/pull/75) with the Play on selector. Check the linked changes for availability.
+Use [BlackPearl for Windows 0.3.195](https://github.com/Svovoniks/BlackPearl/releases/tag/v0.3.195) or later to host your library. You can pair the TV directly on the PC and use the Samsung remote. To use your phone as a remote, install [BlackPearl Mobile 0.12.46](https://github.com/Svovoniks/BlackPearlMobile/releases/tag/v0.12.46) or later on Android.
 
 Allow the PC app through Windows Firewall on the private network. Open **Settings → Profile → Phone remote**, enable the remote and find **Samsung TV**. Keep the PC app or its optional background phone host running. The address and port shown there belong to the **PC**, which the TV needs for playback.
 
