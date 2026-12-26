@@ -4,10 +4,14 @@
     <OutputType>Exe</OutputType>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <RestorePackagesPath>$(MSBuildProjectDirectory)/../../companions/desktop/.nuget/packages</RestorePackagesPath>
+    <BLACKPEARL_DESKTOP_SOURCE Condition="'$(BLACKPEARL_DESKTOP_SOURCE)' == ''">$(MSBuildProjectDirectory)/../../../BlackPearl</BLACKPEARL_DESKTOP_SOURCE>
+    <RestorePackagesPath>$(BLACKPEARL_DESKTOP_SOURCE)/.nuget/packages</RestorePackagesPath>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../../companions/desktop/src/BlackPearl.Core/BlackPearl.Core.csproj" />
-    <Compile Include="../../companions/desktop/src/BlackPearl.Desktop/PhoneLibrary.cs" />
+    <ProjectReference Include="$(BLACKPEARL_DESKTOP_SOURCE)/src/BlackPearl.Core/BlackPearl.Core.csproj" />
+    <Compile Include="$(BLACKPEARL_DESKTOP_SOURCE)/src/BlackPearl.Desktop/PhoneLibrary.cs" />
   </ItemGroup>
+  <Target Name="CheckDesktopSource" BeforeTargets="PrepareForBuild">
+    <Error Condition="!Exists('$(BLACKPEARL_DESKTOP_SOURCE)/src/BlackPearl.Core/Television.cs')" Text="Set BLACKPEARL_DESKTOP_SOURCE to the absolute path of a BlackPearl checkout with TV support." />
+  </Target>
 </Project>

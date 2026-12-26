@@ -5,7 +5,7 @@ if (args is ["--verify", var manifest, var key, var package])
 {
     try
     {
-        var release = TvRelease.Verify(File.ReadAllBytes(manifest), File.ReadAllText(key), "private", "0.3.194");
+        var release = TvRelease.Verify(File.ReadAllBytes(manifest), File.ReadAllText(key), "private", "0.3.195");
         release.ValidatePackage(File.ReadAllBytes(package));
         Console.WriteLine(release.Version);
     }
@@ -20,7 +20,7 @@ try
     using var host = new PhoneRemoteHost(new()
     {
         TvUpdateDirectory = args[2],
-        AppVersion = "0.3.194",
+        AppVersion = "0.3.195",
         PcName = "Studio",
         HostKey = PhoneRemoteProtocol.NewHex(32),
         Server = "http://127.0.0.1:1",

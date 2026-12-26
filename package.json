@@ -4,7 +4,8 @@
   "description": "BlackPearl for Samsung Tizen TVs",
   "scripts": {
     "build": "tsc && vite build && node tools/bundle.mjs",
-    "test": "npm run build && dotnet build test/Host && node --test test/*.test.mjs",
+    "test": "npm run build && node --test test/installer.test.mjs",
+    "test:integration": "npm run build && dotnet build test/Host && node --test test/home.test.mjs test/updates.test.mjs",
     "package": "pwsh -NoProfile -File tools/package.ps1",
     "format": "prettier --write src tools/*.mjs test/*.mjs vite.config.ts"
   },

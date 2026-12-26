@@ -3,7 +3,7 @@ import { createHash, createPrivateKey, sign } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
 import { unzipSync, strFromU8 } from 'fflate';
-const [file, keyPath, destination, channel = 'private', minHost = '0.3.194'] = process.argv.slice(2);
+const [file, keyPath, destination, channel = 'private', minHost = '0.3.195'] = process.argv.slice(2);
 if (!destination)
   throw Error('Usage: node tools/release.mjs <signed.wgt> <RSA private PEM> <feed directory> [channel] [minHost]');
 if (
