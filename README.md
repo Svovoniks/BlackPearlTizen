@@ -111,7 +111,7 @@ The workflow uses [TizenSdb.Core](https://github.com/PatrickSt1991/tizen-sdb) to
 
 ### Check the first upgrade on a real TV
 
-- Install a lower build with the same author first. Publish a higher version. Open the TV library and select **Check for TV update** in Windows. BlackPearl also checks automatically at most every ten minutes while the TV is idle.
+- Install a lower build with the same author first. Publish a higher version. Open the TV library and select **Check for TV update** in Windows. Leave the TV library visible without using the remote for 90 seconds. Even a manual check waits for that idle report. Automatic checks run at most once every ten minutes while the TV is idle.
 - Confirm that playback, a paused video or an open title defers the update. Return to the library. The host verifies the release, stages the widget and asks the paired TV for fresh permission. Samsung validates the signatures and device eligibility. The PC never tries to uninstall the app.
 - If the TV closes BlackPearl, reopen it. Check the version in Windows and confirm the icon, pairing and watch progress survived. The host reports installation and version confirmation separately. A TV reset, new address or expired permission can require manual setup. Keep automatic delivery opt-in pending physical testing.
 
