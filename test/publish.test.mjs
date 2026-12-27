@@ -81,6 +81,7 @@ if(group==='api'){
       JSON.stringify({
         ...JSON.parse(Buffer.from(payload, 'base64')),
         channel: 'portable',
+        minHost: '0.3.198',
         encrypted: false,
         package: portableName,
         sha256: sha(archive)

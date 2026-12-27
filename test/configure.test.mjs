@@ -1,7 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync, readFileSync, readdirSync, mkdirSync, existsSync } from 'node:fs';
+import {
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+  readFileSync,
+  readdirSync,
+  mkdirSync,
+  existsSync,
+  copyFileSync
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -25,7 +34,12 @@ esac
 `,
     { mode: 0o700 }
   );
-  const args = ['tools/configure-ci.sh', '--keys', keys];
+  const helper = join(temp, 'repo/tools/configure-ci.sh');
+  mkdirSync(join(temp, 'repo/tools'), { recursive: true });
+  copyFileSync('tools/configure-ci.sh', helper);
+  copyFileSync('tools/release-public.pem', join(temp, 'repo/tools/release-public.pem'));
+  assert.equal(spawnSync(process.execPath, ['tools/create-keys.mjs', keys]).status, 0);
+  const args = [helper, '--keys', keys];
   for (const opt of ['author', 'distributor', 'author-password-file', 'distributor-password-file']) {
     const file = join(temp, opt);
     writeFileSync(file, 'fixture-' + opt);
@@ -38,7 +52,10 @@ esac
     });
   assert.notEqual(run('false').status, 0);
   assert.deepEqual(readdirSync(capture), []);
-  const prepare = spawnSync('bash', ['tools/configure-ci.sh', '--prepare-keys', '--keys', keys], {
+  assert.notEqual(run().status, 0);
+  assert.deepEqual(readdirSync(capture), []);
+  copyFileSync(join(keys, 'release-public.pem'), join(temp, 'repo/tools/release-public.pem'));
+  const prepare = spawnSync('bash', [helper, '--prepare-keys', '--keys', keys], {
     env: { PATH: temp + ':' + process.env.PATH, HOME: temp, CAPTURE: capture, POLICY: 'true' },
     encoding: 'utf8'
   });

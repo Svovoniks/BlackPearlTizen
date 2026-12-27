@@ -100,7 +100,7 @@ This separate mode retains the encrypted feed for enrolled Windows hosts from **
 bash tools/configure-ci.sh
 ```
 
-Use `bash tools/configure-ci.sh --prepare-keys` to prepare the release and enrollment keys before the TV is available. Run the normal command above once the Samsung profile is ready. The local key directory must be preserved. Anyone using the source on their own can sign locally for an initial install without access to this repository's secrets.
+Use `bash tools/configure-ci.sh --prepare-keys` with the original publisher key to prepare the release and enrollment keys before the TV is available. The tool refuses a key that does not match the checked-in public key. Run the normal command above once the Samsung profile is ready. The local key directory must be preserved. Anyone using the source on their own can sign locally for an initial install without access to this repository's secrets.
 
 For unattended use, supply `--author`, `--distributor`, `--author-password-file`, `--distributor-password-file` and optionally `--keys` with absolute paths. Password files contain one password each. The script uses Bash, Node.js and the GitHub CLI. Back up the entire private `~/BlackPearlTV-keys` directory and the original Samsung profile securely. Reuse this directory on certificate renewal. Transfer **only** `BlackPearlTV-enrollment.json` privately to each authorized PC. It contains the feed URL, public verification key and a confidential package read key. It cannot sign an update.
 
@@ -144,7 +144,7 @@ The packaged UI uses TypeScript, Preact and Vite, targeting Chromium 76. The .NE
 
 Run `npm ci` and `npm test` in a TV checkout. The build writes `dist` and an unsigned ZIP for inspection and targets `BPearlTV01.BlackPearl`. The installer tests use temporary SDK stubs on a POSIX host. Install Bash and PowerShell to exercise both. They build the real TV source and test the CLI arguments, prompts, packaging, target selection and failure handling without contacting a TV.
 
-The optional end-to-end suite uses an external [desktop source checkout](https://github.com/Svovoniks/BlackPearl) at version 0.3.197 or later, .NET 10, Google Chrome, FFmpeg and a working local WebRTC stack. By default it looks for a sibling directory named `BlackPearl`. Set `BLACKPEARL_DESKTOP_SOURCE` to an absolute path to use another checkout. Set `BLACKPEARL_FFMPEG` to the executable path outside a standard Linux installation.
+The optional end-to-end suite uses an external [desktop source checkout](https://github.com/Svovoniks/BlackPearl) at version 0.3.198 or later, .NET 10, Google Chrome, FFmpeg and a working local WebRTC stack. By default it looks for a sibling directory named `BlackPearl`. Set `BLACKPEARL_DESKTOP_SOURCE` to an absolute path to use another checkout. Set `BLACKPEARL_FFMPEG` to the executable path outside a standard Linux installation.
 
 ```bash
 BLACKPEARL_DESKTOP_SOURCE=/path/to/BlackPearl npm run test:integration
@@ -152,4 +152,4 @@ BLACKPEARL_DESKTOP_SOURCE=/path/to/BlackPearl npm run test:integration
 
 The integration tests use a generated 40-second clip, a disposable library and two browser contexts. They check pairing, permission denial, reconnect, search, series, queues, video conversion, phone controls, continued playback, resume, revocation and private updates. SDK calls are simulated. Release validation uses temporary keys and deliberately invalid cases.
 
-To exercise CI signing locally after building the TV app, use .NET 10 and OpenSSL. Run `dotnet restore tools/Signing --locked-mode`, `dotnet build tools/Signing -c Release --no-restore` and `node --test test/signing.test.mjs test/publish.test.mjs test/configure.test.mjs`. With the integration host built and `BLACKPEARL_DESKTOP_SOURCE` set, the test also feeds the encrypted package to the actual desktop verifier. The Windows workflow runs `test/enrollment.ps1` with the built-in PowerShell and an empty tool search path.
+To exercise CI signing locally after building the TV app, use .NET 10 and OpenSSL. Run `dotnet restore tools/Signing --locked-mode`, `dotnet build tools/Signing -c Release --no-restore` and `node --test test/signing.test.mjs test/publish.test.mjs test/configure.test.mjs`. With the integration host built and `BLACKPEARL_DESKTOP_SOURCE` set, the tests exercise the desktop verifier for both formats. The encrypted format dates from 0.3.197 and portable verification requires 0.3.198 or later. The Windows workflow runs `test/enrollment.ps1` with the built-in PowerShell and an empty tool search path.
