@@ -38,11 +38,30 @@ esac
     });
   assert.notEqual(run('false').status, 0);
   assert.deepEqual(readdirSync(capture), []);
+  const prepare = spawnSync('bash', ['tools/configure-ci.sh', '--prepare-keys', '--keys', keys], {
+    env: { PATH: temp + ':' + process.env.PATH, HOME: temp, CAPTURE: capture, POLICY: 'true' },
+    encoding: 'utf8'
+  });
+  assert.equal(prepare.status, 0, prepare.stderr);
+  assert.deepEqual(readdirSync(capture).sort(), ['TV_FEED_KEY', 'TV_RELEASE_PEM']);
+  const initial = JSON.parse(readFileSync(bundle, 'utf8'));
+  assert.equal(
+    initial.feed,
+    'https://github.com/Svovoniks/BlackPearlTizen/releases/latest/download/manifest.json'
+  );
+  writeFileSync(
+    bundle,
+    JSON.stringify({
+      ...initial,
+      feed: 'https://raw.githubusercontent.com/Svovoniks/BlackPearlTizen/tv-feed/manifest.json'
+    })
+  );
   const first = run();
   assert.equal(first.status, 0, first.stderr);
   assert.equal(readdirSync(capture).length, 6);
   assert.doesNotMatch(first.stdout + first.stderr, /fixture-|PRIVATE KEY/);
   const original = readFileSync(bundle, 'utf8');
+  assert.deepEqual(JSON.parse(original), initial);
   assert.deepEqual(Object.keys(JSON.parse(original)).sort(), ['feed', 'feedKey', 'publicKey']);
   assert.equal(readFileSync(join(capture, 'TV_FEED_KEY'), 'utf8'), JSON.parse(original).feedKey);
   assert.equal(run().status, 0);

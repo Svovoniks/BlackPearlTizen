@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Sign this version for enrolled TVs and publish the encrypted feed
+        description: Sign and publish a GitHub Release for enrolled TVs
         type: boolean
         default: false
 
@@ -99,15 +99,17 @@ jobs:
     permissions:
       contents: write
     runs-on: ubuntu-latest
-    concurrency: tv-feed
+    concurrency: tv-releases
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 1
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: encrypted
           path: feed
-      - name: Publish only the two delivery files
-        run: bash tools/publish-feed.sh feed
+      - name: Publish and verify the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node tools/publish-release.mjs

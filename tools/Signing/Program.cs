@@ -69,9 +69,10 @@ try
     var package = $"BlackPearl-{version}.wgt.enc";
     var payload = JsonSerializer.SerializeToUtf8Bytes(new
     {
-        appId, channel = "private", version, minHost = "0.3.196", package, encrypted = true,
+        appId, channel = "private", version, minHost = "0.3.197", package, encrypted = true,
         expires = new[] { DateTime.UtcNow.AddDays(365), author.Until, distributor.Until }.Min(),
-        sha256 = Convert.ToHexString(SHA256.HashData(bytes))
+        sha256 = Convert.ToHexString(SHA256.HashData(bytes)),
+        encryptedSha256 = Convert.ToHexString(SHA256.HashData(encrypted))
     });
     var signature = release.SignData(payload, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
     var envelope = JsonSerializer.SerializeToUtf8Bytes(new { payload, signature });

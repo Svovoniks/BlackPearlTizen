@@ -105,6 +105,7 @@ test('disposable profiles sign a private widget with a separate feed signature',
   assert.deepEqual(readdirSync(feed).sort(), [offer.package, 'manifest.json']);
   const path = join(feed, offer.package);
   const raw = readFileSync(path);
+  assert.equal(createHash('sha256').update(raw).digest('hex'), offer.encryptedSha256.toLowerCase());
   const cipher = createDecipheriv('aes-256-gcm', readKey, raw.subarray(0, 12));
   cipher.setAuthTag(raw.subarray(12, 28));
   const widget = Buffer.concat([cipher.update(raw.subarray(28)), cipher.final()]);

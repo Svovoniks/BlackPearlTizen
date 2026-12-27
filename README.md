@@ -2,7 +2,7 @@
 
 Browse a [BlackPearl](https://github.com/Svovoniks/BlackPearl) library on a Samsung TV and stream video from a Windows PC over your home network. Use the TV remote or control playback with [BlackPearl Mobile](https://github.com/Svovoniks/BlackPearlMobile) on Android. Playback continues if the phone disconnects.
 
-**Development build 0.1.1** targets Tizen 6.0 or later on a local IPv4 network. Installation uses Samsung Developer Mode and your own TV signing profile. Playback has been tested in Chrome with a local PC host. Installation, playback and in-place updates on Samsung hardware still need verification.
+**Development build 0.1.2** targets Tizen 6.0 or later on a local IPv4 network. Installation uses Samsung Developer Mode and your own TV signing profile. Playback has been tested in Chrome with a local PC host. Installation, playback and in-place updates on Samsung hardware still need verification.
 
 ## Install on your TV
 
@@ -76,16 +76,20 @@ Pair the updated phone app with this PC as usual. Under **Paired phones and TVs*
 
 ## Updates
 
-**Experimental and off by default.** The TV runs an installed widget. GitHub Actions signs a new widget, then the paired Windows PC can install it over the home network while the app is open and idle. The PC needs BlackPearl **0.3.196 or later**. Windows PowerShell 5.1 is sufficient for enrollment. The host needs no Tizen Studio, Node.js, extra service or signing certificate.
+**Experimental and off by default.** The TV runs an installed widget. GitHub Actions signs a new widget, then the paired Windows PC can install it over the home network while the app is open and idle. The PC needs BlackPearl **0.3.197 or later**. Windows PowerShell 5.1 is sufficient for enrollment. The host needs no Tizen Studio, Node.js, extra service or signing certificate.
+
+The [Releases page](https://github.com/Svovoniks/BlackPearlTizen/releases) shows the changelog for each version. Stable updates include a signed `manifest.json`, the encrypted `.wgt.enc` package and `SHA256SUMS.txt`. The desktop updater ignores pre-releases. A source preview lets you install on your own TV with your own Samsung profile.
 
 ### One-time setup on the laptop
 
 1. Use the original installation instructions above on your development laptop. Keep the same Samsung author certificate for every upgrade. Include each target TV's DUID in the distributor profile and permit installation in Device Manager.
-2. On this laptop, sign into the GitHub CLI with access to administer the TV repository. In a checkout of this repository, run the following command. The helper asks for your exported author and distributor PKCS#12 paths and their passwords. It writes the signing inputs to the repository's `tv-signing` environment, which must restrict deployment to the `main` branch. Run this only if you trust the repository administrators and reviewed workflow with these credentials.
+2. If you maintain this repository and its private feed, sign into the GitHub CLI with access to administer the TV repository. In a checkout of this repository, run the following command. The helper asks for your exported author and distributor PKCS#12 paths and their passwords. It writes the signing inputs to the repository's `tv-signing` environment, which must restrict deployment to the `main` branch. Run this only if you trust the repository administrators and reviewed workflow with these credentials.
 
 ```bash
 bash tools/configure-ci.sh
 ```
+
+Use `bash tools/configure-ci.sh --prepare-keys` to prepare the release and enrollment keys before the TV is available. Run the normal command above once the Samsung profile is ready. The local key directory must be preserved. Anyone using the source on their own can sign locally for an initial install without access to this repository's secrets.
 
 For unattended use, supply `--author`, `--distributor`, `--author-password-file`, `--distributor-password-file` and optionally `--keys` with absolute paths. Password files contain one password each. The script uses Bash, Node.js and the GitHub CLI. Back up the entire private `~/BlackPearlTV-keys` directory and the original Samsung profile securely. Reuse this directory on certificate renewal. Transfer **only** `BlackPearlTV-enrollment.json` privately to each authorized PC. It contains the feed URL, public verification key and a confidential package read key. It cannot sign an update.
 
@@ -103,11 +107,13 @@ Remove the transferred copy from Downloads. Enrollment lives in `%LOCALAPPDATA%\
 
 ### Publish a version
 
-The **TV updates** workflow builds the app and tests with temporary certificates on every push to main. It publishes only when a maintainer selects [Run workflow](https://github.com/Svovoniks/BlackPearlTizen/actions/workflows/tv.yml) on **main** and checks **Sign this version for enrolled TVs and publish the encrypted feed**. Alternatively, run `gh workflow run tv.yml --ref main -f publish=true`. No laptop or PC needs to be online during signing. The first publication creates the feed. A missing feed before that is expected.
+1. Increase the three-part version with `npm version patch --no-git-tag-version`. Add a matching section such as `## 0.1.3` to [CHANGELOG.md](CHANGELOG.md). Run the checks, review and push the change to main. This builds and tests with disposable certificates.
+2. On **main**, select [Run workflow](https://github.com/Svovoniks/BlackPearlTizen/actions/workflows/tv.yml) and check **Sign and publish a GitHub Release for enrolled TVs**. You can also use `gh workflow run tv.yml --ref main -f publish=true`. Only a manual release uses the protected signing environment. Neither the laptop nor a home PC needs to be online for signing.
+3. The workflow signs the widget with both Samsung certificates via [TizenSdb.Core](https://github.com/PatrickSt1991/tizen-sdb), checks the signatures and packaged files, then encrypts it with AES-256-GCM. A separate job creates a draft for the exact commit, checks GitHub's SHA-256 digests against all three uploads, publishes it as the latest release and verifies it again. If a draft fails verification, inspect it before retrying. Never overwrite a published version.
 
-For each subsequent release, increase the three-part version with `npm version patch --no-git-tag-version`, run the checks and review the change before pushing it. The publisher rejects repeated and lower versions. To recover, publish the last working code under a higher version. Renew the feed with a new release before one year or the earlier certificate expiry. Certificate renewal may also require Samsung device authorization again.
+The Windows host checks the [latest stable manifest](https://github.com/Svovoniks/BlackPearlTizen/releases/latest/download/manifest.json), verifies the signed version and downloads the encrypted asset from that exact tag. This link becomes available with the first signed stable release. Windows 0.3.197 also recognizes the previous official branch address in older enrollments. No second copy of the package is kept on a distribution branch.
 
-The workflow uses [TizenSdb.Core](https://github.com/PatrickSt1991/tizen-sdb) to sign with both certificates, checks the packaged files and signatures, and encrypts the complete widget using AES-256-GCM. The public `tv-feed` branch contains encrypted packages and a signed manifest with version, expiry and plaintext digest. It does not contain plaintext widgets or signing keys. Anyone with the read key can decrypt the private packages, including the distributor data. Share it only within the trusted group.
+Anyone with the read key can decrypt the packages, including distributor data for registered TVs. Keep that key within the trusted group. Add new TVs to the Samsung distributor profile before signing the next version. Keep the same author certificate. Publish a higher version to recover from a problem or renew the manifest before it expires after one year or the earlier certificate expiry.
 
 ### Check the first upgrade on a real TV
 
@@ -127,7 +133,7 @@ The packaged UI uses TypeScript, Preact and Vite, targeting Chromium 76. The .NE
 
 Run `npm ci` and `npm test` in a TV checkout. The build writes `dist` and an unsigned ZIP for inspection and targets `BPearlTV01.BlackPearl`. The installer tests use temporary SDK stubs on a POSIX host. Install Bash and PowerShell to exercise both. They build the real TV source and test the CLI arguments, prompts, packaging, target selection and failure handling without contacting a TV.
 
-The optional end-to-end suite uses an external [desktop source checkout](https://github.com/Svovoniks/BlackPearl) at version 0.3.196 or later, .NET 10, Google Chrome, FFmpeg and a working local WebRTC stack. By default it looks for a sibling directory named `BlackPearl`. Set `BLACKPEARL_DESKTOP_SOURCE` to an absolute path to use another checkout. Set `BLACKPEARL_FFMPEG` to the executable path outside a standard Linux installation.
+The optional end-to-end suite uses an external [desktop source checkout](https://github.com/Svovoniks/BlackPearl) at version 0.3.197 or later, .NET 10, Google Chrome, FFmpeg and a working local WebRTC stack. By default it looks for a sibling directory named `BlackPearl`. Set `BLACKPEARL_DESKTOP_SOURCE` to an absolute path to use another checkout. Set `BLACKPEARL_FFMPEG` to the executable path outside a standard Linux installation.
 
 ```bash
 BLACKPEARL_DESKTOP_SOURCE=/path/to/BlackPearl npm run test:integration
