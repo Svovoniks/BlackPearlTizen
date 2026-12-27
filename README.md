@@ -2,11 +2,11 @@
 
 Browse a [BlackPearl](https://github.com/Svovoniks/BlackPearl) library on a Samsung TV and stream video from a Windows PC over your home network. Use the TV remote or control playback with [BlackPearl Mobile](https://github.com/Svovoniks/BlackPearlMobile) on Android. Playback continues if the phone disconnects.
 
-**Development build 0.1.0** targets Tizen 6.0 or later on a local IPv4 network. Installation uses Samsung Developer Mode and your own TV signing profile. Playback has been tested in Chrome with a local PC host. Installation, playback and in-place updates on Samsung hardware still need verification.
+**Development build 0.1.1** targets Tizen 6.0 or later on a local IPv4 network. Installation uses Samsung Developer Mode and your own TV signing profile. Playback has been tested in Chrome with a local PC host. Installation, playback and in-place updates on Samsung hardware still need verification.
 
 ## Install on your TV
 
-Use **one** command below on the computer you want to authorize. The installer asks for the TV's IPv4 address and your signing profile name. It connects to that exact TV, builds the current TV source in a temporary folder, signs it locally, installs the widget, and clears its temporary files. It never asks for your Samsung password. The commands run the public installer from this repository's main branch. You can inspect [the PowerShell script](install.ps1) or [the Bash script](install.sh) before running it.
+For the first install, use **one** command below on your development laptop. [Ongoing updates](#updates) can run from a separate Windows PC without installing the SDK there. The installer asks for the TV's IPv4 address and your signing profile name. It connects to that exact TV, builds the current TV source in a temporary folder, signs it locally, installs the widget, and clears its temporary files. It never asks for your Samsung password. The commands run the public installer from this repository's main branch. You can inspect [the PowerShell script](install.ps1) or [the Bash script](install.sh) before running it.
 
 ### PowerShell on Windows
 
@@ -74,57 +74,50 @@ Pair the updated phone app with this PC as usual. Under **Paired phones and TVs*
 - With a video playing on the phone, minimize its player, choose the TV and tap **Continue on TV**. The phone pauses and waits for playback confirmation. If the transfer fails, resume the paused phone video.
 - Choose **This phone** or the PC under **Play on** to switch back. TV power and system volume stay on the Samsung remote. While a TV is selected, use the in-app remote. Android notification and lock-screen controls for PC playback return after you switch back.
 
-## Private updates from the PC
+## Updates
 
-Enrollment is optional and local to each TV. The PC needs its SDK tools and permission to deploy to that TV. The feed can be a local folder on the PC or a private HTTPS directory. No TV code is downloaded into the running web app.
+**Experimental and off by default.** The TV runs an installed widget. GitHub Actions signs a new widget, then the paired Windows PC can install it over the home network while the app is open and idle. The PC needs BlackPearl **0.3.196 or later**. Windows PowerShell 5.1 is sufficient for enrollment. The host needs no Tizen Studio, Node.js, extra service or signing certificate.
 
-### Set up the release key and feed once
+### One-time setup on the laptop
 
-Start in a checkout with PowerShell 7 and a TV signing profile. Make a persistent signed widget for the feed. The one-command installer removes its temporary copy.
+1. Use the original installation instructions above on your development laptop. Keep the same Samsung author certificate for every upgrade. Include each target TV's DUID in the distributor profile and permit installation in Device Manager.
+2. On this laptop, sign into the GitHub CLI with access to administer the TV repository. In a checkout of this repository, run the following command. The helper asks for your exported author and distributor PKCS#12 paths and their passwords. It writes the signing inputs to the repository's `tv-signing` environment, which must restrict deployment to the `main` branch. Run this only if you trust the repository administrators and reviewed workflow with these credentials.
 
-```powershell
-git clone https://github.com/Svovoniks/BlackPearlTizen.git
-Set-Location BlackPearlTizen
-npm ci
-./tools/package.ps1 -Profile MySamsungTV
+```bash
+bash tools/configure-ci.sh
 ```
 
-Keep the signing key outside the project and the feed. The release key signs the update metadata. The separate Samsung profile signs the widget. For a first home test, use the Windows PC itself as the staging machine.
+For unattended use, supply `--author`, `--distributor`, `--author-password-file`, `--distributor-password-file` and optionally `--keys` with absolute paths. Password files contain one password each. The script uses Bash, Node.js and the GitHub CLI. Back up the entire private `~/BlackPearlTV-keys` directory and the original Samsung profile securely. Reuse this directory on certificate renewal. Transfer **only** `BlackPearlTV-enrollment.json` privately to each authorized PC. It contains the feed URL, public verification key and a confidential package read key. It cannot sign an update.
+
+### One-time opt-in on Windows
+
+1. Change the authorized computer address in the TV's Developer Mode settings from the laptop to the **Windows PC's LAN IP** and restart the TV. Accept the connection on the TV if prompted. Reserve both addresses in the router where possible. Keep Developer Mode on only in a trusted network.
+2. Pair the TV with BlackPearl for Windows. Put the enrollment bundle in Downloads. In the paired TV settings, select **Copy TV update ID**.
+3. Run this command in Windows PowerShell under the same Windows account as BlackPearl. Enter the **TV's IPv4 address** when prompted. The command downloads [the enrollment script](tools/enroll-updates.ps1) from this repository and runs it once. You can also run the script locally with the same arguments and `-Address 192.168.1.50` using your TV's actual address.
 
 ```powershell
-$keys = Join-Path $HOME 'BlackPearlTV-keys'
-$feed = Join-Path $HOME 'BlackPearlTV-feed'
-node tools/create-keys.mjs $keys
-node tools/release.mjs ./artifacts/BlackPearl-0.1.0.wgt "$keys/release-key.pem" $feed
+& ([scriptblock]::Create((Invoke-RestMethod 'https://raw.githubusercontent.com/Svovoniks/BlackPearlTizen/main/tools/enroll-updates.ps1'))) -TvId (Get-Clipboard).Trim() -Bundle "$HOME\Downloads\BlackPearlTV-enrollment.json"
 ```
 
-On the PC, choose **Copy TV update ID** on the paired TV. Use that ID and the TV's IPv4 address. Reserving the TV address in the router avoids re-enrollment after DHCP changes. Run these commands under the same Windows account as BlackPearl.
+Remove the transferred copy from Downloads. Enrollment lives in `%LOCALAPPDATA%\BlackPearlTV\<TV ID>.json`. Keep that file private. Delete it to stop future checks. Repeat enrollment if the TV address or pairing ID changes.
 
-```powershell
-$tv = '192.168.1.50'  # Replace with your TV address
-$tvId = (Get-Clipboard).Trim()
-$manifest = [uri]::new((Resolve-Path "$feed/manifest.json").Path)
-./tools/enroll-updates.ps1 -TvId $tvId -Address $tv -Feed $manifest -PublicKey "$keys/release-public.pem"
-```
+### Publish a version
 
-Choose **Check for TV update** on the PC and leave the TV app on its library screen for 90 seconds. The PC checks only after the TV reports that it is open and idle. With the current version already installed, the PC should show it as confirmed and up to date. Use the same process for a second enrolled display, with its own ID, IP and DUID authorization.
+The **TV updates** workflow builds the app and tests with temporary certificates on every push to main. It publishes only when a maintainer selects [Run workflow](https://github.com/Svovoniks/BlackPearlTizen/actions/workflows/tv.yml) on **main** and checks **Sign this version for enrolled TVs and publish the encrypted feed**. Alternatively, run `gh workflow run tv.yml --ref main -f publish=true`. No laptop or PC needs to be online during signing. The first publication creates the feed. A missing feed before that is expected.
 
-### Ship the next private build
+For each subsequent release, increase the three-part version with `npm version patch --no-git-tag-version`, run the checks and review the change before pushing it. The publisher rejects repeated and lower versions. To recover, publish the last working code under a higher version. Renew the feed with a new release before one year or the earlier certificate expiry. Certificate renewal may also require Samsung device authorization again.
 
-Set a higher three-part version, rebuild with the same author profile, then stage the newer widget. For example, after changing the TV app, run these commands in the same PowerShell session.
+The workflow uses [TizenSdb.Core](https://github.com/PatrickSt1991/tizen-sdb) to sign with both certificates, checks the packaged files and signatures, and encrypts the complete widget using AES-256-GCM. The public `tv-feed` branch contains encrypted packages and a signed manifest with version, expiry and plaintext digest. It does not contain plaintext widgets or signing keys. Anyone with the read key can decrypt the private packages, including the distributor data. Share it only within the trusted group.
 
-```powershell
-npm version 0.1.1 --no-git-tag-version
-./tools/package.ps1 -Profile MySamsungTV
-node tools/release.mjs ./artifacts/BlackPearl-0.1.1.wgt "$keys/release-key.pem" $feed
-```
+### Check the first upgrade on a real TV
 
-The local feed is ready immediately. For a group, copy the versioned widget and then `manifest.json` to the same HTTPS directory and enroll each PC with the direct manifest URL. Redirects and login pages are unsupported. Only distribute the public key to enrolled PCs. The optional final arguments to `release.mjs` are the channel name and minimum PC version, defaulting to `private` and `0.3.195`. Match the channel with `-Channel` during enrollment. The manifest expires after 30 days. Re-stage the exact same file to renew its metadata. Never ship different bytes under an existing version.
+- Install a lower build with the same author first. Publish a higher version. Open the TV library and select **Check for TV update** in Windows. BlackPearl also checks automatically at most every ten minutes while the TV is idle.
+- Confirm that playback, a paused video or an open title defers the update. Return to the library. The host verifies the release, stages the widget and asks the paired TV for fresh permission. Samsung validates the signatures and device eligibility. The PC never tries to uninstall the app.
+- If the TV closes BlackPearl, reopen it. Check the version in Windows and confirm the icon, pairing and watch progress survived. The host reports installation and version confirmation separately. A TV reset, new address or expired permission can require manual setup. Keep automatic delivery opt-in pending physical testing.
 
-- The PC checks at most every ten minutes while the TV app is idle, or on the next idle report after a manual check. It verifies the release signature, channel, expiry, versions, package digest, widget identity and presence of Samsung signatures. Samsung validates the widget signatures during installation.
-- The TV must be idle again immediately before installation. Paused video, playback, an open title or menu, loading, a hidden app or a lost connection defers the update. The PC never silently uninstalls a working app. SDK success and confirmation from the newly opened version are separate states.
-- Open BlackPearl again after deployment if the TV closes it. If the PC reports an address change, update the enrollment. If the TV refuses installation, check Developer Mode, the PC address, DUID, SDK access and certificate validity. A TV reset or a lost authorization can require manual setup again. Test pairing, icon retention and an in-place upgrade on your actual TV before relying on unattended updates.
-- To disable checks, remove the TV's JSON enrollment under `%LOCALAPPDATA%\BlackPearlTV`. For recovery, package the last working code under a higher version. A future public build would use Samsung's store update process.
+### Older SDK enrollments
+
+Previously enrolled development PCs can continue using their local SDK tools with `tools/package.ps1`, `tools/create-keys.mjs` and `tools/release.mjs`. These produce a **plaintext** widget and a 30-day signed manifest for a private location. Keep both out of public storage. The legacy `tools/enroll-updates.ps1 -TvId <id> -Address <ip> -Feed <uri> -PublicKey <pem>` mode requires PowerShell 7 and the SDK. Re-enroll with `-Bundle` to switch to the encrypted CI feed.
 
 ## How it works and how to check it
 
@@ -134,10 +127,12 @@ The packaged UI uses TypeScript, Preact and Vite, targeting Chromium 76. The .NE
 
 Run `npm ci` and `npm test` in a TV checkout. The build writes `dist` and an unsigned ZIP for inspection and targets `BPearlTV01.BlackPearl`. The installer tests use temporary SDK stubs on a POSIX host. Install Bash and PowerShell to exercise both. They build the real TV source and test the CLI arguments, prompts, packaging, target selection and failure handling without contacting a TV.
 
-The optional end-to-end suite uses an external [desktop source checkout](https://github.com/Svovoniks/BlackPearl) with TV support, .NET 10, Google Chrome, FFmpeg and a working local WebRTC stack. By default it looks for a sibling directory named `BlackPearl`. Set `BLACKPEARL_DESKTOP_SOURCE` to an absolute path to use another checkout. Set `BLACKPEARL_FFMPEG` to the executable path outside a standard Linux installation.
+The optional end-to-end suite uses an external [desktop source checkout](https://github.com/Svovoniks/BlackPearl) at version 0.3.196 or later, .NET 10, Google Chrome, FFmpeg and a working local WebRTC stack. By default it looks for a sibling directory named `BlackPearl`. Set `BLACKPEARL_DESKTOP_SOURCE` to an absolute path to use another checkout. Set `BLACKPEARL_FFMPEG` to the executable path outside a standard Linux installation.
 
 ```bash
 BLACKPEARL_DESKTOP_SOURCE=/path/to/BlackPearl npm run test:integration
 ```
 
 The integration tests use a generated 40-second clip, a disposable library and two browser contexts. They check pairing, permission denial, reconnect, search, series, queues, video conversion, phone controls, continued playback, resume, revocation and private updates. SDK calls are simulated. Release validation uses temporary keys and deliberately invalid cases.
+
+To exercise CI signing locally after building the TV app, use .NET 10 and OpenSSL. Run `dotnet restore tools/Signing --locked-mode`, `dotnet build tools/Signing -c Release --no-restore` and `node --test test/signing.test.mjs test/publish.test.mjs`. With the integration host built and `BLACKPEARL_DESKTOP_SOURCE` set, the test also feeds the encrypted package to the actual desktop verifier. The Windows workflow runs `test/enrollment.ps1` with the built-in PowerShell and an empty tool search path.

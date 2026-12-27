@@ -1,0 +1,113 @@
+name: TV updates
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Sign this version for enrolled TVs and publish the encrypted feed
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+      - run: npm ci
+      - run: npm test
+      - run: dotnet restore tools/Signing --locked-mode
+      - run: dotnet build tools/Signing --no-restore -c Release
+      - name: Exercise signing, encryption and publishing with disposable keys
+        run: node --test test/signing.test.mjs test/publish.test.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
+        with:
+          name: unsigned
+          path: artifacts/BlackPearlTizen-*-unsigned.zip
+          if-no-files-found: error
+          retention-days: 1
+
+  enrollment:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Enroll a test TV with built-in Windows PowerShell
+        shell: powershell
+        run: ./test/enrollment.ps1
+
+  sign:
+    needs: [build, enrollment]
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
+    environment: tv-signing
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet restore tools/Signing --locked-mode
+      - run: dotnet build tools/Signing --no-restore -c Release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned
+          path: input
+      - name: Sign, verify and encrypt in a temporary directory
+        env:
+          TV_AUTHOR_P12: ${{ secrets.TV_AUTHOR_P12 }}
+          TV_AUTHOR_PASSWORD: ${{ secrets.TV_AUTHOR_PASSWORD }}
+          TV_DISTRIBUTOR_P12: ${{ secrets.TV_DISTRIBUTOR_P12 }}
+          TV_DISTRIBUTOR_PASSWORD: ${{ secrets.TV_DISTRIBUTOR_PASSWORD }}
+          TV_RELEASE_PEM: ${{ secrets.TV_RELEASE_PEM }}
+          TV_FEED_KEY: ${{ secrets.TV_FEED_KEY }}
+        run: |
+          umask 077
+          dotnet tools/Signing/bin/Release/net10.0/Signing.dll input/BlackPearlTizen-*-unsigned.zip feed
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: encrypted
+          path: |
+            feed/manifest.json
+            feed/BlackPearl-*.wgt.enc
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: sign
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    concurrency: tv-feed
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: encrypted
+          path: feed
+      - name: Publish only the two delivery files
+        run: bash tools/publish-feed.sh feed
