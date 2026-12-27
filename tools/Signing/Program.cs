@@ -8,13 +8,15 @@ using System.Xml.Linq;
 using TizenSdb.SigningManager;
 
 // Only this process receives release secrets. Its output directory is restricted to
-// encrypted packages and signed metadata. Do not log exceptions with certificate details.
+// the allowlisted web build, encrypted widgets and signed metadata. Do not log exceptions with certificate details.
 const string appId = "BPearlTV01.BlackPearl";
 const int limit = 32 * 1024 * 1024;
 var stage = "input validation";
 var temp = Directory.CreateTempSubdirectory("tv-signing-");
 try
 {
+    bool portable = args is ["--portable", _, _];
+    if (portable) args = args[1..];
     if (args is not [var input, var output] || Directory.Exists(output) || new FileInfo(input).Length > limit)
         throw new InvalidDataException();
     var widget = Path.Combine(temp.FullName, "BlackPearl.wgt");
@@ -26,6 +28,14 @@ try
             zip.Entries.Sum(e => e.Length) > limit ||
             zip.Entries.Select(e => e.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != zip.Entries.Count)
             throw new InvalidDataException();
+        if (portable)
+        {
+            // Only the files produced by this app can go into a public release.
+            string[] files = ["NOTICE.txt", "OFL.txt", "SourceSerif4.ttf", "config.xml", "icon.png", "index.html", "tv.css", "tv.js"];
+            if (!zip.Entries.Select(e => e.FullName).Order(StringComparer.Ordinal).SequenceEqual(files)
+                || zip.Entries.Any(e => e.Length == 0) || zip.GetEntry("config.xml")!.Length > 65536)
+                throw new InvalidDataException();
+        }
         using var config = zip.GetEntry("config.xml")!.Open();
         var root = XElement.Load(config);
         var app = root.Elements(XName.Get("application", "http://tizen.org/ns/widgets")).Single();
@@ -37,10 +47,29 @@ try
     }
 
     stage = "release keys";
-    var readKey = Secret("TV_FEED_KEY");
     using var release = RSA.Create();
     release.ImportFromPem(System.Text.Encoding.UTF8.GetString(Secret("TV_RELEASE_PEM")));
-    if (readKey.Length != 32 || release.KeySize < 2048) throw new InvalidDataException();
+    if (release.KeySize < 2048) throw new InvalidDataException();
+    if (portable)
+    {
+        // The publisher attests to this exact archive. The home PC applies both Samsung signatures.
+        var name = $"BlackPearl-{version}-portable.zip";
+        var archive = File.ReadAllBytes(widget);
+        var data = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            appId, channel = "portable", version, minHost = "0.3.198", package = name, encrypted = false,
+            expires = DateTime.UtcNow.AddDays(365), sha256 = Convert.ToHexString(SHA256.HashData(archive))
+        });
+        var proof = release.SignData(data, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        Directory.CreateDirectory(output);
+        File.WriteAllBytes(Path.Combine(output, name), archive);
+        File.WriteAllBytes(Path.Combine(output, "portable.json"), JsonSerializer.SerializeToUtf8Bytes(new { payload = data, signature = proof }));
+        Console.WriteLine($"Published signing metadata for TV version {version}.");
+        return 0;
+    }
+
+    var readKey = Secret("TV_FEED_KEY");
+    if (readKey.Length != 32) throw new InvalidDataException();
 
     // Samsung profiles can have different passwords. Rewrap only inside the private
     // runner temp directory to satisfy the signing library's single-password API.

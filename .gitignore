@@ -16,3 +16,5 @@ node_modules/
 BlackPearlTV-enrollment.json
 *.wgt.enc
 *.p12.b64
+
+!tools/release-public.pem

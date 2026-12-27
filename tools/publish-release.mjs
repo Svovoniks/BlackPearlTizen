@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { lstatSync, readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { createHash, verify } from 'node:crypto';
+import { existsSync, lstatSync, readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
@@ -30,30 +30,42 @@ function digest(data) {
   return createHash('sha256').update(data).digest('hex');
 }
 
-// Only publish the official encrypted package and the signed metadata from the
-// signing job. The write-enabled job receives no certificate or decryption key.
-const manifest = asset('manifest.json', 65536);
-const { payload, signature } = JSON.parse(manifest);
-const offer = JSON.parse(Buffer.from(payload, 'base64'));
-const name = 'BlackPearl-' + version + '.wgt.enc';
-if (
-  typeof signature !== 'string' ||
-  Buffer.from(signature, 'base64').length < 256 ||
-  offer.appId !== 'BPearlTV01.BlackPearl' ||
-  offer.channel !== 'private' ||
-  offer.encrypted !== true ||
-  offer.version !== version ||
-  offer.package !== name ||
-  !(Date.parse(offer.expires) > Date.now())
-)
-  throw Error('Expected the signed private release for this build.');
-const encrypted = asset(name, 32 * 1024 * 1024 + 28);
-if (
-  encrypted.length <= 28 ||
-  encrypted.readUInt32BE(0) === 0x504b0304 ||
-  digest(encrypted) !== offer.encryptedSha256.toLowerCase()
-)
-  throw Error('Expected the exact encrypted package.');
+// Check the production publisher key separately from the signing job. Only
+// named release assets cross into the write-enabled GitHub job.
+const publicKey = readFileSync('tools/release-public.pem');
+const files = new Map();
+function addPackage(portable) {
+  const metadata = portable ? 'portable.json' : 'manifest.json';
+  const manifest = asset(metadata, 65536);
+  const { payload, signature } = JSON.parse(manifest);
+  const data = Buffer.from(payload, 'base64');
+  const offer = JSON.parse(data);
+  const name = 'BlackPearl-' + version + (portable ? '-portable.zip' : '.wgt.enc');
+  if (
+    !verify('sha256', data, publicKey, Buffer.from(signature, 'base64')) ||
+    offer.appId !== 'BPearlTV01.BlackPearl' ||
+    offer.channel !== (portable ? 'portable' : 'private') ||
+    offer.encrypted !== !portable ||
+    offer.version !== version ||
+    offer.package !== name ||
+    !stable.test('v' + offer.minHost) ||
+    !(Date.parse(offer.expires) > Date.now())
+  )
+    throw Error('Invalid signed metadata for ' + metadata);
+  const bytes = asset(name, 32 * 1024 * 1024 + (portable ? 0 : 28));
+  if (
+    bytes.length <= 28 ||
+    (bytes.readUInt32BE(0) === 0x504b0304) !== portable ||
+    digest(bytes) !== (portable ? offer.sha256 : offer.encryptedSha256).toLowerCase()
+  )
+    throw Error('Unexpected content for ' + name);
+  files.set(metadata, manifest);
+  files.set(name, bytes);
+  return offer;
+}
+const offer = addPackage(true);
+const privateWidget = existsSync('feed/manifest.json') || existsSync('feed/BlackPearl-' + version + '.wgt.enc');
+if (privateWidget) addPackage(false);
 
 function gh(...args) {
   return execFileSync('gh', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim();
@@ -81,10 +93,6 @@ function checkVersion() {
 checkVersion();
 const dir = mkdtempSync(join(tmpdir(), 'tv-release-'));
 try {
-  const files = new Map([
-    ['manifest.json', manifest],
-    [name, encrypted]
-  ]);
   files.set(
     'SHA256SUMS.txt',
     Buffer.from([...files].map(([file, data]) => digest(data) + '  ' + file + '\n').join(''))
@@ -92,9 +100,10 @@ try {
   for (const [file, data] of files) writeFileSync(join(dir, file), data, { flag: 'wx' });
   const body =
     notes +
-    '\n\n**Experimental private update.** Requires BlackPearl for Windows ' +
+    '\n\n**Local signing.** Requires BlackPearl for Windows ' +
     offer.minHost +
-    ' or later and a TV included in the Samsung distributor profile. The encrypted file is for enrolled PCs. ' +
+    ' or later with a Samsung certificate profile for your TV. The portable archive is signed by the PC before installation. ' +
+    (privateWidget ? 'The encrypted widget is for previously enrolled PCs. ' : '') +
     '[First installation](https://github.com/' +
     repo +
     '#install-on-your-tv) · [Update setup](https://github.com/' +

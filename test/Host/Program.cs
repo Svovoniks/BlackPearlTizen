@@ -1,6 +1,13 @@
 using BlackPearl.Core;
 using BlackPearl.Desktop;
 
+if (args is ["--portable", var metadata, var publicKey, var archive])
+{
+    var portable = TvRelease.Verify(File.ReadAllBytes(metadata), File.ReadAllText(publicKey), "portable", "0.3.198");
+    portable.OpenPackage(File.ReadAllBytes(archive), null);
+    Console.WriteLine(portable.Version);
+    return;
+}
 if (args is ["--verify", var manifest, var key, var package])
 {
     try

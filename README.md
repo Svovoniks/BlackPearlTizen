@@ -2,11 +2,11 @@
 
 Browse a [BlackPearl](https://github.com/Svovoniks/BlackPearl) library on a Samsung TV and stream video from a Windows PC over your home network. Use the TV remote or control playback with [BlackPearl Mobile](https://github.com/Svovoniks/BlackPearlMobile) on Android. Playback continues if the phone disconnects.
 
-**Development build 0.1.2** targets Tizen 6.0 or later on a local IPv4 network. Installation uses Samsung Developer Mode and your own TV signing profile. Playback has been tested in Chrome with a local PC host. Installation, playback and in-place updates on Samsung hardware still need verification.
+**Version 0.1.3** targets Tizen 6.0 or later on a local IPv4 network. Installation uses Samsung Developer Mode and your own TV signing profile. Playback has been tested in Chrome with a local PC host. Installation, playback and in-place updates on Samsung hardware still need verification.
 
 ## Install on your TV
 
-For the first install, use **one** command below on your development laptop. [Ongoing updates](#updates) can run from a separate Windows PC without installing the SDK there. The installer asks for the TV's IPv4 address and your signing profile name. It connects to that exact TV, builds the current TV source in a temporary folder, signs it locally, installs the widget, and clears its temporary files. It never asks for your Samsung password. The commands run the public installer from this repository's main branch. You can inspect [the PowerShell script](install.ps1) or [the Bash script](install.sh) before running it.
+For an SDK-free Windows host, see [local signing](#local-signing-on-windows). To install from a development laptop instead, use **one** command below on your development laptop. [Ongoing updates](#updates) can run from a separate Windows PC without installing the SDK there. The installer asks for the TV's IPv4 address and your signing profile name. It connects to that exact TV, builds the current TV source in a temporary folder, signs it locally, installs the widget, and clears its temporary files. It never asks for your Samsung password. The commands run the public installer from this repository's main branch. You can inspect [the PowerShell script](install.ps1) or [the Bash script](install.sh) before running it.
 
 ### PowerShell on Windows
 
@@ -76,9 +76,20 @@ Pair the updated phone app with this PC as usual. Under **Paired phones and TVs*
 
 ## Updates
 
-**Experimental and off by default.** The TV runs an installed widget. GitHub Actions signs a new widget, then the paired Windows PC can install it over the home network while the app is open and idle. The PC needs BlackPearl **0.3.197 or later**. Windows PowerShell 5.1 is sufficient for enrollment. The host needs no Tizen Studio, Node.js, extra service or signing certificate.
+**Experimental and off by default.** The [Releases page](https://github.com/Svovoniks/BlackPearlTizen/releases) lists the changelog, publisher-signed metadata and checksums. The desktop client ignores pre-releases. A TV cannot install the public ZIP directly.
 
-The [Releases page](https://github.com/Svovoniks/BlackPearlTizen/releases) shows the changelog for each version. Stable updates include a signed `manifest.json`, the encrypted `.wgt.enc` package and `SHA256SUMS.txt`. The desktop updater ignores pre-releases. A source preview lets you install on your own TV with your own Samsung profile.
+### Local signing on Windows
+
+1. In BlackPearl for Windows **0.3.198 or later**, enable Phone remote in Settings → Profile. Under Samsung TV choose **Add Samsung TV**. Follow the on-screen Developer Mode instructions, enter the **Windows PC's address** on the TV and restart it. Find the TV or enter its address.
+2. Use [Samsung Certificate Manager](https://developer.samsung.com/smarttv/develop/getting-started/setting-up-sdk/creating-certificates.html) on a development machine to obtain an author and distributor certificate for the TV device ID. Keep the same author on every upgrade and back it up securely. If Samsung requires installation permission, use Device Manager on the development machine and switch the TV's host back to the Windows PC afterwards.
+3. Import the two password-protected .p12 files into BlackPearl. Keep the files and passwords private. The host saves the profile under the Windows user account. It needs no separate SDK, additional service or command line tools. Sign in only in Samsung's tools.
+4. Install the TV app and [pair it](#pair-and-browse). Manage the paired TV in Settings → Profile. Enable automatic updates only after trying a manual installation on the hardware. Updates wait for the TV library to be open and idle.
+
+CI signs the digest of the common web build in `portable.json`. The PC checks the pinned publisher key, version, package contents and identity before applying the two Samsung signatures locally. The public package contains no per-TV IDs or Samsung signing keys. Maintainers need only the publisher key in the main-only `tv-signing` environment for this route. The production public key in `tools/release-public.pem` must match the Windows pin. Coordinate any key change with a desktop release.
+
+### Optional private signing in CI
+
+This separate mode retains the encrypted feed for enrolled Windows hosts from **0.3.197** onward. Only configure it if you intend to store a shared Samsung profile in CI. When configured, the same release also carries `manifest.json` and the encrypted widget. A portable-only release does not provide an update for old private enrollments.
 
 ### One-time setup on the laptop
 
@@ -108,10 +119,10 @@ Remove the transferred copy from Downloads. Enrollment lives in `%LOCALAPPDATA%\
 ### Publish a version
 
 1. Increase the three-part version with `npm version patch --no-git-tag-version`. Add a matching section such as `## 0.1.3` to [CHANGELOG.md](CHANGELOG.md). Run the checks, review and push the change to main. This builds and tests with disposable certificates.
-2. On **main**, select [Run workflow](https://github.com/Svovoniks/BlackPearlTizen/actions/workflows/tv.yml) and check **Sign and publish a GitHub Release for enrolled TVs**. You can also use `gh workflow run tv.yml --ref main -f publish=true`. Only a manual release uses the protected signing environment. Neither the laptop nor a home PC needs to be online for signing.
-3. The workflow signs the widget with both Samsung certificates via [TizenSdb.Core](https://github.com/PatrickSt1991/tizen-sdb), checks the signatures and packaged files, then encrypts it with AES-256-GCM. A separate job creates a draft for the exact commit, checks GitHub's SHA-256 digests against all three uploads, publishes it as the latest release and verifies it again. If a draft fails verification, inspect it before retrying. Never overwrite a published version.
+2. On **main**, select [Run workflow](https://github.com/Svovoniks/BlackPearlTizen/actions/workflows/tv.yml) and check **Publish a portable release and any configured private widget**. You can also use `gh workflow run tv.yml --ref main -f publish=true`. Only a manual release uses the protected signing environment. Neither the laptop nor a home PC needs to be online for signing.
+3. The workflow signs the portable release metadata. When a private profile is also configured it signs the widget with both Samsung certificates via [TizenSdb.Core](https://github.com/PatrickSt1991/tizen-sdb), checks the signatures and packaged files, then encrypts it with AES-256-GCM. A separate job creates a draft for the exact commit, checks GitHub's SHA-256 digests against all uploads, publishes it as the latest release and verifies it again. If a draft fails verification, inspect it before retrying. Never overwrite a published version.
 
-The Windows host checks the [latest stable manifest](https://github.com/Svovoniks/BlackPearlTizen/releases/latest/download/manifest.json), verifies the signed version and downloads the encrypted asset from that exact tag. This link becomes available with the first signed stable release. Windows 0.3.197 also recognizes the previous official branch address in older enrollments. No second copy of the package is kept on a distribution branch.
+In private mode the Windows host checks the [latest stable manifest](https://github.com/Svovoniks/BlackPearlTizen/releases/latest/download/manifest.json), verifies the signed version and downloads the encrypted asset from that exact tag. This link becomes available with the first signed stable release. Windows 0.3.197 also recognizes the previous official branch address in older enrollments. No second copy of the package is kept on a distribution branch.
 
 Anyone with the read key can decrypt the packages, including distributor data for registered TVs. Keep that key within the trusted group. Add new TVs to the Samsung distributor profile before signing the next version. Keep the same author certificate. Publish a higher version to recover from a problem or renew the manifest before it expires after one year or the earlier certificate expiry.
 

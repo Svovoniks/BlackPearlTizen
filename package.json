@@ -1,6 +1,6 @@
 {
   "name": "blackpearl-tizen",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "BlackPearl for Samsung Tizen TVs",
   "scripts": {
     "build": "tsc && vite build && node tools/bundle.mjs",

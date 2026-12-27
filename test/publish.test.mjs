@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { createHash } from 'node:crypto';
+import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 
 test('GitHub publication verifies a draft before changing latest', (t) => {
   const temp = mkdtempSync(join(tmpdir(), 'tv-publish-'));
@@ -13,6 +13,16 @@ test('GitHub publication verifies a draft before changing latest', (t) => {
     commit = 'a'.repeat(40);
   const dir = join(temp, 'feed');
   mkdirSync(dir);
+  const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  mkdirSync(join(temp, 'tools'));
+  writeFileSync(join(temp, 'tools/release-public.pem'), publicKey.export({ type: 'spki', format: 'pem' }));
+  const portableName = 'BlackPearl-' + version + '-portable.zip';
+  const archive = Buffer.concat([Buffer.from('504b0304', 'hex'), Buffer.alloc(48)]);
+  const envelope = (payload) =>
+    JSON.stringify({
+      payload,
+      signature: sign('sha256', Buffer.from(payload, 'base64'), privateKey).toString('base64')
+    });
   writeFileSync(join(temp, 'package.json'), JSON.stringify({ version }));
   writeFileSync(join(temp, 'CHANGELOG.md'), '# Notes\n\n## 0.1.10\n\nNew feature\n\n## 0.1.9\n\nEarlier changes');
   writeFileSync(join(dir, 'extra.p12'), 'must never ship');
@@ -67,11 +77,27 @@ if(group==='api'){
         ...change
       })
     ).toString('base64');
+    const pub = Buffer.from(
+      JSON.stringify({
+        ...JSON.parse(Buffer.from(payload, 'base64')),
+        channel: 'portable',
+        encrypted: false,
+        package: portableName,
+        sha256: sha(archive)
+      })
+    ).toString('base64');
     writeFileSync(
-      join(dir, 'manifest.json'),
-      JSON.stringify({ payload, signature: Buffer.alloc(256).toString('base64') })
+      join(dir, 'portable.json'),
+      env.BAD_KEY ? JSON.stringify({ payload: pub, signature: 'junk' }) : envelope(pub)
     );
-    writeFileSync(join(dir, name), asset);
+    writeFileSync(join(dir, portableName), env.BAD_ARCHIVE ? bytes : archive);
+    if (env.PUBLIC_ONLY) {
+      rmSync(join(dir, 'manifest.json'), { force: true });
+      rmSync(join(dir, name), { force: true });
+    } else {
+      writeFileSync(join(dir, 'manifest.json'), envelope(payload));
+      writeFileSync(join(dir, name), asset);
+    }
     return spawnSync(process.execPath, [resolve('tools/publish-release.mjs')], {
       cwd: temp,
       encoding: 'utf8',
@@ -88,6 +114,8 @@ if(group==='api'){
   };
   const plaintext = Buffer.concat([Buffer.from('504b0304', 'hex'), Buffer.alloc(60)]);
   for (const args of [
+    [{ BAD_KEY: 'yes' }],
+    [{ BAD_ARCHIVE: 'yes' }],
     [{ TAGS: 'v0.1.10' }],
     [{ RELEASES: 'v0.2.0' }],
     [{ GITHUB_REF: 'refs/heads/topic' }],
@@ -111,12 +139,30 @@ if(group==='api'){
   assert.equal(release.targetCommitish, commit);
   assert.deepEqual(
     release.assets.map((a) => a.name),
-    ['manifest.json', name, 'SHA256SUMS.txt']
+    ['portable.json', portableName, 'manifest.json', name, 'SHA256SUMS.txt']
   );
   assert.equal(
     read('SHA256SUMS.txt'),
-    sha(read('manifest.json')) + '  manifest.json\n' + sha(bytes) + '  ' + name + '\n'
+    sha(read('portable.json')) +
+      '  portable.json\n' +
+      sha(archive) +
+      '  ' +
+      portableName +
+      '\n' +
+      sha(read('manifest.json')) +
+      '  manifest.json\n' +
+      sha(bytes) +
+      '  ' +
+      name +
+      '\n'
   );
   assert.match(read('notes'), /New feature/);
   assert.doesNotMatch(read('notes'), /Earlier changes/);
+  const portable = run({ PUBLIC_ONLY: 'yes' });
+  assert.equal(portable.status, 0, portable.stderr);
+  assert.deepEqual(
+    JSON.parse(read('draft')).assets.map((a) => a.name),
+    ['portable.json', portableName, 'SHA256SUMS.txt']
+  );
+  assert.doesNotMatch(read('notes'), /encrypted widget/);
 });

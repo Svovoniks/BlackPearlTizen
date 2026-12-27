@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Sign and publish a GitHub Release for enrolled TVs
+        description: Publish a portable release and any configured private widget
         type: boolean
         default: false
 
@@ -74,7 +74,11 @@ jobs:
         with:
           name: unsigned
           path: input
-      - name: Sign, verify and encrypt in a temporary directory
+      - name: Sign the public TV archive for local installation
+        env:
+          TV_RELEASE_PEM: ${{ secrets.TV_RELEASE_PEM }}
+        run: dotnet tools/Signing/bin/Release/net10.0/Signing.dll --portable input/BlackPearlTizen-*-unsigned.zip feed
+      - name: Include an encrypted widget when a private Samsung profile is configured
         env:
           TV_AUTHOR_P12: ${{ secrets.TV_AUTHOR_P12 }}
           TV_AUTHOR_PASSWORD: ${{ secrets.TV_AUTHOR_PASSWORD }}
@@ -84,11 +88,16 @@ jobs:
           TV_FEED_KEY: ${{ secrets.TV_FEED_KEY }}
         run: |
           umask 077
-          dotnet tools/Signing/bin/Release/net10.0/Signing.dll input/BlackPearlTizen-*-unsigned.zip feed
+          if [[ -n "$TV_AUTHOR_P12$TV_DISTRIBUTOR_P12$TV_AUTHOR_PASSWORD$TV_DISTRIBUTOR_PASSWORD" ]]; then
+            dotnet tools/Signing/bin/Release/net10.0/Signing.dll input/BlackPearlTizen-*-unsigned.zip private
+            cp private/* feed/
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: encrypted
+          name: signed-release
           path: |
+            feed/portable.json
+            feed/BlackPearl-*-portable.zip
             feed/manifest.json
             feed/BlackPearl-*.wgt.enc
           if-no-files-found: error
@@ -107,7 +116,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: encrypted
+          name: signed-release
           path: feed
       - name: Publish and verify the GitHub Release
         env:

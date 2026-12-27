@@ -1,5 +1,10 @@
 # BlackPearl for Samsung TV
 
+## 0.1.3
+
+- Windows can verify the common TV build and sign it with your own Samsung profile. No Samsung certificate or device ID is required in GitHub for local signing.
+- The private encrypted widget remains available when the maintainer also configures a CI signing profile.
+
 ## 0.1.2
 
 - Get encrypted TV updates through GitHub Releases. BlackPearl for Windows checks the signed manifest, pins the package to that release and requests installation when the TV app is idle.
