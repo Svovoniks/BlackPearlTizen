@@ -39,6 +39,39 @@ test(
       '-y',
       'artifacts/reel.mp4'
     ]);
+    // Keep the embedded SubRip positioning tags intact through the PC's real extraction path.
+    writeFileSync(
+      'artifacts/reel.srt',
+      [
+        '1',
+        '00:00:00,000 --> 00:00:15,000',
+        '{\\an8}<i>Platform four</i>',
+        '',
+        '2',
+        '00:00:00,000 --> 00:00:15,000',
+        'Where are you going?',
+        ''
+      ].join('\n')
+    );
+    execFileSync('ffmpeg', [
+      '-loglevel',
+      'error',
+      '-i',
+      'artifacts/reel.mp4',
+      '-i',
+      'artifacts/reel.srt',
+      '-map',
+      '0',
+      '-map',
+      '1',
+      '-c',
+      'copy',
+      // Keep encoder delay from growing a 40-second clip into an empty eleventh HLS segment.
+      '-avoid_negative_ts',
+      'disabled',
+      '-y',
+      'artifacts/reel.mkv'
+    ]);
     execFileSync('ffmpeg', [
       '-loglevel',
       'error',
@@ -84,7 +117,7 @@ test(
       'dotnet',
       [
         'test/Host/bin/Debug/net10.0/Host.dll',
-        resolve('artifacts/reel.mp4'),
+        resolve('artifacts/reel.mkv'),
         resolve('artifacts/poster.jpg'),
         feed,
         sdk
@@ -320,7 +353,17 @@ test(
     assert.equal(await tv.getByText('Installing the TV update…').count(), 0);
     assert.equal(await tv.locator('video').evaluate((v) => v.paused), true);
     await tv.waitForFunction(() => window.screenSaverChanges.at(-1) === 1);
+    await send('subtitle', 0);
+    const sign = tv.locator('.caption').filter({ hasText: 'Platform four' });
+    const dialogue = tv.locator('.caption').filter({ hasText: 'Where are you going?' });
+    assert.equal(await sign.textContent(), 'Platform four');
+    assert.equal(await dialogue.textContent(), 'Where are you going?');
+    const height = tv.viewportSize().height;
+    assert.ok((await sign.boundingBox()).y < height * 0.2);
+    assert.ok((await dialogue.boundingBox()).y > height * 0.5);
     await tv.screenshot({ path: 'artifacts/playing.png' });
+    await send('subtitle', -1);
+    assert.equal(await tv.locator('.caption').count(), 0, 'turning subtitles off clears both lines while paused');
     await send('seek', 18000);
     await send('toggle');
     await tv.waitForFunction(() => document.querySelector('video').currentTime > 18.3);

@@ -1,5 +1,9 @@
 # BlackPearl for Samsung TV
 
+## 0.1.4
+
+- The TV now follows subtitle alignment tags such as `{\an8}` and hides formatting codes in SubRip text. A sign at the top and dialogue at the bottom can appear at the same time.
+
 ## 0.1.3
 
 - Windows can verify the common TV build and sign it with your own Samsung profile. No Samsung certificate or device ID is required in GitHub for local signing.

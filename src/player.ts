@@ -63,17 +63,30 @@ function asSeconds(t: string) {
   return t.split(':').reduce((v, d) => v * 60 + Number(d.replace(',', '.')), 0);
 }
 export function cues(text: string) {
-  const tracks: { start: number; end: number; text: string }[] = [];
+  const tracks: { start: number; end: number; text: string; alignment: number }[] = [];
+  function add(start: string, end: string, body: string, ass: boolean) {
+    // SubRip can carry the same override blocks as ASS. Only ASS treats ordinary braces as comments.
+    let alignment = 2;
+    const strip = (tag: string) => {
+      const position = tag.match(/\\an([1-9])(?!\d)/i);
+      if (position) alignment = Number(position[1]);
+      return '';
+    };
+    let text = body.replace(ass ? /\{[^{}\r\n]*\}/g : /\{\s*\\[^{}\r\n]*\}/g, strip);
+    if (ass) text = text.replace(/\\[Nn]/g, '\n').replace(/\\h/g, '\u00a0');
+    else text = text.replace(/<[^>]*>/g, '');
+    // Some exports omit the braces. Only accept these at the start of a line.
+    text = text.replace(/^[ \t]*\\an[1-9](?!\d)[ \t]*/gim, strip).trim();
+    const from = asSeconds(start),
+      until = asSeconds(end);
+    if (text && from < until) tracks.push({ start: from, end: until, text, alignment });
+  }
   for (const match of text
     .replace(/\r/g, '')
     .matchAll(/(\d+:\d+:\d+[.,]\d+)\s+-->\s+(\d+:\d+:\d+[.,]\d+)[^\n]*\n([\s\S]*?)(?=\n\n|$)/g))
-    tracks.push({ start: asSeconds(match[1]), end: asSeconds(match[2]), text: match[3].replace(/<[^>]*>/g, '') });
+    add(match[1], match[2], match[3], false);
   for (const match of text.matchAll(/^Dialogue:\s*[^,]*,([^,]+),([^,]+),(?:[^,]*,){6}(.*)$/gm))
-    tracks.push({
-      start: asSeconds(match[1]),
-      end: asSeconds(match[2]),
-      text: match[3].replace(/\{.*?\}/g, '').replace(/\\[Nn]/g, '\n')
-    });
+    add(match[1], match[2], match[3], true);
   return tracks.sort((a, b) => a.start - b.start);
 }
 export function trackName(track: Message) {
@@ -150,12 +163,16 @@ export class Player {
   get next() {
     return this.stream?.next || (this.loop === 1 && this.stream?.first);
   }
-  get caption() {
+  get captions() {
     const t = this.video.currentTime;
-    return this.showing
-      .filter((c) => c.start <= t && c.end > t)
-      .map((c) => c.text)
-      .join('\n');
+    const active = new Map<number, string>();
+    for (const cue of this.showing) {
+      if (cue.start > t) break;
+      if (cue.end <= t) continue;
+      const previous = active.get(cue.alignment);
+      active.set(cue.alignment, previous ? previous + '\n' + cue.text : cue.text);
+    }
+    return active;
   }
   status() {
     const s = this.stream;
@@ -342,7 +359,6 @@ export class Player {
         id === -1 ? { subtitle: -1 } : { subtitleLanguage: track?.language, subtitleTitle: track?.title };
       if (!track?.burn && !s.subtitleTracks?.[s.subtitleTrack]?.burn) {
         s.subtitleTrack = id;
-        this.changed();
         await this.textTrack(+id);
         return;
       }
@@ -353,6 +369,8 @@ export class Player {
   private async textTrack(index: number) {
     this.subtitles?.abort();
     this.showing = [];
+    // Paused playback has no timeupdate to clear the previous track for us.
+    this.changed();
     const s = this.stream;
     if (!s || index < 0 || s.subtitleTracks?.[index]?.burn) return;
     const ctrl = (this.subtitles = new AbortController());

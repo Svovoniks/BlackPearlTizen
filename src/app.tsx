@@ -796,7 +796,11 @@ function Playback({ p }: { p: Player }) {
       : [...(sheet === 'subtitle' ? [{ index: -1, title: 'Off' }] : []), ...(s[sheet + 'Tracks'] || [])];
   return (
     <>
-      <div class={'caption ' + (controls ? 'raised' : '')}>{p.caption}</div>
+      {Array.from(p.captions, ([alignment, text]) => (
+        <div key={alignment} class={'caption align-' + alignment + (controls ? ' raised' : '')}>
+          {text}
+        </div>
+      ))}
       {controls && (
         <div class="dock">
           {p.countdown > 0 && (

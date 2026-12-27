@@ -2,7 +2,7 @@
 
 Browse a [BlackPearl](https://github.com/Svovoniks/BlackPearl) library on a Samsung TV and stream video from a Windows PC over your home network. Use the TV remote or control playback with [BlackPearl Mobile](https://github.com/Svovoniks/BlackPearlMobile) on Android. Playback continues if the phone disconnects.
 
-**Version 0.1.3** targets Tizen 6.0 or later on a local IPv4 network. Installation uses Samsung Developer Mode and your own TV signing profile. Playback has been tested in Chrome with a local PC host. Installation, playback and in-place updates on Samsung hardware still need verification.
+**Version 0.1.4** targets Tizen 6.0 or later on a local IPv4 network. Installation uses Samsung Developer Mode and your own TV signing profile. Playback has been tested in Chrome with a local PC host. Installation, playback and in-place updates on Samsung hardware still need verification.
 
 ## Install on your TV
 
@@ -118,7 +118,7 @@ Remove the transferred copy from Downloads. Enrollment lives in `%LOCALAPPDATA%\
 
 ### Publish a version
 
-1. Increase the three-part version with `npm version patch --no-git-tag-version`. Add a matching section such as `## 0.1.3` to [CHANGELOG.md](CHANGELOG.md). Run the checks, review and push the change to main. This builds and tests with disposable certificates.
+1. Increase the three-part version with `npm version patch --no-git-tag-version`. Add a matching section such as `## 0.1.4` to [CHANGELOG.md](CHANGELOG.md). Run the checks, review and push the change to main. This builds and tests with disposable certificates.
 2. On **main**, select [Run workflow](https://github.com/Svovoniks/BlackPearlTizen/actions/workflows/tv.yml) and check **Publish a portable release and any configured private widget**. You can also use `gh workflow run tv.yml --ref main -f publish=true`. Only a manual release uses the protected signing environment. Neither the laptop nor a home PC needs to be online for signing.
 3. The workflow signs the portable release metadata. When a private profile is also configured it signs the widget with both Samsung certificates via [TizenSdb.Core](https://github.com/PatrickSt1991/tizen-sdb), checks the signatures and packaged files, then encrypts it with AES-256-GCM. A separate job creates a draft for the exact commit, checks GitHub's SHA-256 digests against all uploads, publishes it as the latest release and verifies it again. If a draft fails verification, inspect it before retrying. Never overwrite a published version.
 
@@ -150,6 +150,6 @@ The optional end-to-end suite uses an external [desktop source checkout](https:/
 BLACKPEARL_DESKTOP_SOURCE=/path/to/BlackPearl npm run test:integration
 ```
 
-The integration tests use a generated 40-second clip, a disposable library and two browser contexts. They check pairing, permission denial, reconnect, search, series, queues, video conversion, phone controls, continued playback, resume, revocation and private updates. SDK calls are simulated. Release validation uses temporary keys and deliberately invalid cases.
+The integration tests use a generated 40-second clip, a disposable library and two browser contexts. They check pairing, permission denial, reconnect, search, series, queues, video conversion, subtitle placement, phone controls, continued playback, resume, revocation and private updates. SDK calls are simulated. Release validation uses temporary keys and deliberately invalid cases.
 
 To exercise CI signing locally after building the TV app, use .NET 10 and OpenSSL. Run `dotnet restore tools/Signing --locked-mode`, `dotnet build tools/Signing -c Release --no-restore` and `node --test test/signing.test.mjs test/publish.test.mjs test/configure.test.mjs`. With the integration host built and `BLACKPEARL_DESKTOP_SOURCE` set, the tests exercise the desktop verifier for both formats. The encrypted format dates from 0.3.197 and portable verification requires 0.3.198 or later. The Windows workflow runs `test/enrollment.ps1` with the built-in PowerShell and an empty tool search path.
