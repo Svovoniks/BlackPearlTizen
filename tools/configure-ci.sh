@@ -37,15 +37,14 @@ gh api "$base/deployment-branch-policies" --jq '(.total_count == 1 and .branch_p
 
 keys=$(node -e 'console.log(require("node:path").resolve(process.argv[1]))' "$keys")
 case "$keys/" in "$PWD/"*) echo 'Keep the keys outside the checkout.' >&2; exit 1 ;; esac
-if [[ ! -d "$keys" ]]; then
-  if [[ -n "$(gh secret list --env tv-signing --repo "$repo" --json name --jq '.[] | select(.name=="TV_RELEASE_PEM") | .name')" ]]; then
-    echo 'Restore your existing keys directory before updating this profile.' >&2
-    exit 1
-  fi
-  node tools/create-keys.mjs "$keys"
-fi
-chmod 700 "$keys"
 bundle="$keys/BlackPearlTV-enrollment.json"
+configured=$(gh secret list --env tv-signing --repo "$repo" --json name --jq '.[] | select(.name=="TV_RELEASE_PEM" or .name=="TV_FEED_KEY") | .name')
+if [[ -n "$configured" && ( ! -s "$keys/release-key.pem" || ! -s "$bundle" ) ]]; then
+  echo 'Restore your existing keys and enrollment bundle before updating this profile.' >&2
+  exit 1
+fi
+if [[ ! -d "$keys" ]]; then node tools/create-keys.mjs "$keys"; fi
+chmod 700 "$keys"
 node --input-type=module - "$keys" "$bundle" <<'JS'
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { createPublicKey, randomBytes } from 'node:crypto';

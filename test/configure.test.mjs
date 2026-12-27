@@ -1,0 +1,53 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync, readFileSync, readdirSync, mkdirSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+test('provisioning with a fake GitHub CLI preserves keys and refuses an incomplete backup', (t) => {
+  const temp = mkdtempSync(join(tmpdir(), 'tv-config-'));
+  t.after(() => rmSync(temp, { recursive: true, force: true }));
+  const capture = join(temp, 'capture');
+  const keys = join(temp, 'keys');
+  const bundle = join(keys, 'BlackPearlTV-enrollment.json');
+  mkdirSync(capture);
+  writeFileSync(
+    join(temp, 'gh'),
+    `#!/bin/bash
+set -eu
+case "$1 $2" in
+  'api repos/Svovoniks/BlackPearlTizen/environments/tv-signing'*) echo "$POLICY";;
+  'secret list') if [[ -s "$CAPTURE/TV_RELEASE_PEM" ]]; then echo TV_RELEASE_PEM; fi;;
+  'secret set') cat > "$CAPTURE/$3";;
+  *) exit 1;;
+esac
+`,
+    { mode: 0o700 }
+  );
+  const args = ['tools/configure-ci.sh', '--keys', keys];
+  for (const opt of ['author', 'distributor', 'author-password-file', 'distributor-password-file']) {
+    const file = join(temp, opt);
+    writeFileSync(file, 'fixture-' + opt);
+    args.push('--' + opt, file);
+  }
+  const run = (policy = 'true') =>
+    spawnSync('bash', args, {
+      env: { PATH: temp + ':' + process.env.PATH, HOME: temp, CAPTURE: capture, POLICY: policy },
+      encoding: 'utf8'
+    });
+  assert.notEqual(run('false').status, 0);
+  assert.deepEqual(readdirSync(capture), []);
+  const first = run();
+  assert.equal(first.status, 0, first.stderr);
+  assert.equal(readdirSync(capture).length, 6);
+  assert.doesNotMatch(first.stdout + first.stderr, /fixture-|PRIVATE KEY/);
+  const original = readFileSync(bundle, 'utf8');
+  assert.deepEqual(Object.keys(JSON.parse(original)).sort(), ['feed', 'feedKey', 'publicKey']);
+  assert.equal(readFileSync(join(capture, 'TV_FEED_KEY'), 'utf8'), JSON.parse(original).feedKey);
+  assert.equal(run().status, 0);
+  assert.equal(readFileSync(bundle, 'utf8'), original);
+  rmSync(bundle);
+  assert.notEqual(run().status, 0);
+  assert.equal(existsSync(bundle), false);
+});

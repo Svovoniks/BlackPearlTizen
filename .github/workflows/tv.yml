@@ -35,7 +35,7 @@ jobs:
       - run: dotnet restore tools/Signing --locked-mode
       - run: dotnet build tools/Signing --no-restore -c Release
       - name: Exercise signing, encryption and publishing with disposable keys
-        run: node --test test/signing.test.mjs test/publish.test.mjs
+        run: node --test test/signing.test.mjs test/publish.test.mjs test/configure.test.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
         with:
