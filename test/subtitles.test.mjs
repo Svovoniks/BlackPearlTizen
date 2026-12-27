@@ -37,7 +37,7 @@ test('ASS keeps line breaks, commas and positioning without showing comments or 
   assert.deepEqual(cues(line), [{ start: 0.5, end: 2, text: 'Look,\nup\u00a0here!', alignment: 7 }]);
 });
 
-test('simultaneous cues stack per position and disappear at their end time', () => {
+test('simultaneous cues stack per row and disappear at their end time', () => {
   const video = { currentTime: 1.25 };
   const player = new Player(
     video,
@@ -45,12 +45,18 @@ test('simultaneous cues stack per position and disappear at their end time', () 
     () => {},
     () => {}
   );
-  player.showing = cues(srt('{\\an8}Station') + srt('Hello') + srt('Goodbye'));
+  player.showing = cues(srt('{\\an8}Station') + srt('Hello') + srt('{\\an1}Goodbye'));
   assert.deepEqual(
     [...player.captions],
     [
-      [8, 'Station'],
-      [2, 'Hello\nGoodbye']
+      ['top', [{ side: 'center', text: 'Station' }]],
+      [
+        'bottom',
+        [
+          { side: 'center', text: 'Hello' },
+          { side: 'left', text: 'Goodbye' }
+        ]
+      ]
     ]
   );
   video.currentTime = 3.5;

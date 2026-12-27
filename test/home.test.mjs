@@ -50,6 +50,10 @@ test(
         '2',
         '00:00:00,000 --> 00:00:15,000',
         'Where are you going?',
+        '',
+        '3',
+        '00:00:00,000 --> 00:00:15,000',
+        '{\\an1}Please wait behind the yellow line.',
         ''
       ].join('\n')
     );
@@ -361,9 +365,17 @@ test(
     const height = tv.viewportSize().height;
     assert.ok((await sign.boundingBox()).y < height * 0.2);
     assert.ok((await dialogue.boundingBox()).y > height * 0.5);
+    const warning = tv.locator('.caption').filter({ hasText: 'Please wait behind the yellow line.' });
+    const first = await dialogue.boundingBox();
+    const second = await warning.boundingBox();
+    assert.ok(
+      first.y + first.height <= second.y || second.y + second.height <= first.y,
+      'left and center subtitles in the same band must stack'
+    );
+    assert.equal(await warning.evaluate((el) => getComputedStyle(el).textAlign), 'left');
     await tv.screenshot({ path: 'artifacts/playing.png' });
     await send('subtitle', -1);
-    assert.equal(await tv.locator('.caption').count(), 0, 'turning subtitles off clears both lines while paused');
+    assert.equal(await tv.locator('.caption').count(), 0, 'turning subtitles off clears all lines while paused');
     await send('seek', 18000);
     await send('toggle');
     await tv.waitForFunction(() => document.querySelector('video').currentTime > 18.3);

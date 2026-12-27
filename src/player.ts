@@ -165,12 +165,18 @@ export class Player {
   }
   get captions() {
     const t = this.video.currentTime;
-    const active = new Map<number, string>();
+    const active = new Map<string, { side: string; text: string }[]>();
     for (const cue of this.showing) {
       if (cue.start > t) break;
       if (cue.end <= t) continue;
-      const previous = active.get(cue.alignment);
-      active.set(cue.alignment, previous ? previous + '\n' + cue.text : cue.text);
+      // ASS positions follow the numeric keypad. Stack lines in each row so
+      // a long left-aligned sign cannot cover centered dialogue.
+      const index = cue.alignment - 1;
+      const row = ['bottom', 'middle', 'top'][Math.floor(index / 3)];
+      const side = ['left', 'center', 'right'][index % 3];
+      const lines = active.get(row) ?? [];
+      lines.push({ side, text: cue.text });
+      active.set(row, lines);
     }
     return active;
   }

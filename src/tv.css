@@ -297,7 +297,7 @@ video,
   background: black;
 }
 .dock,
-.caption,
+.captions,
 .toast,
 aside {
   position: fixed;
@@ -322,7 +322,7 @@ progress {
   height: 0.7vh;
   accent-color: #a9e5b3;
 }
-.caption {
+.captions {
   pointer-events: none;
   white-space: pre-line;
   bottom: 6vh;
@@ -334,31 +334,22 @@ progress {
     0 0.12vw 0.23vw #000,
     0 0 0.28vw #000;
 }
-.caption.raised {
+.captions.bottom.raised {
   bottom: 31vh;
 }
-/* ASS alignment follows the numeric keypad, with 2 at bottom center. */
-.caption.align-7,
-.caption.align-8,
-.caption.align-9 {
+.captions.top {
   top: 6vh;
   bottom: auto;
 }
-.caption.align-4,
-.caption.align-5,
-.caption.align-6 {
+.captions.middle {
   top: 50%;
   bottom: auto;
   transform: translateY(-50%);
 }
-.align-1,
-.align-4,
-.align-7 {
+.caption.left {
   text-align: left;
 }
-.align-3,
-.align-6,
-.align-9 {
+.caption.right {
   text-align: right;
 }
 aside {

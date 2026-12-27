@@ -796,9 +796,11 @@ function Playback({ p }: { p: Player }) {
       : [...(sheet === 'subtitle' ? [{ index: -1, title: 'Off' }] : []), ...(s[sheet + 'Tracks'] || [])];
   return (
     <>
-      {Array.from(p.captions, ([alignment, text]) => (
-        <div key={alignment} class={'caption align-' + alignment + (controls ? ' raised' : '')}>
-          {text}
+      {Array.from(p.captions, ([row, lines]) => (
+        <div key={row} class={'captions ' + row + (controls ? ' raised' : '')}>
+          {lines.map(({ side, text }) => (
+            <div class={'caption ' + side}>{text}</div>
+          ))}
         </div>
       ))}
       {controls && (
