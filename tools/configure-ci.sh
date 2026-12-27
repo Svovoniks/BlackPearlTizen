@@ -52,9 +52,9 @@ if [[ ! -d "$keys" ]]; then node tools/create-keys.mjs "$keys"; fi
 chmod 700 "$keys"
 node --input-type=module - "$keys" "$bundle" <<'JS'
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
-import { createPublicKey, randomBytes } from 'node:crypto';
+import { createPrivateKey, createPublicKey, randomBytes } from 'node:crypto';
 const [, , dir, path] = process.argv;
-const publicKey = createPublicKey(readFileSync(dir+'/release-key.pem')).export({type:'spki',format:'pem'});
+const publicKey = createPublicKey(createPrivateKey(readFileSync(dir+'/release-key.pem'))).export({type:'spki',format:'pem'});
 const pinned = createPublicKey(readFileSync('tools/release-public.pem')).export({type:'spki',format:'pem'});
 if (pinned !== publicKey) throw Error('Restore the original publisher key. The selected key does not match the release pin.');
 const feed = 'https://github.com/Svovoniks/BlackPearlTizen/releases/latest/download/manifest.json';

@@ -83,6 +83,13 @@ esac
   assert.equal(readFileSync(join(capture, 'TV_FEED_KEY'), 'utf8'), JSON.parse(original).feedKey);
   assert.equal(run().status, 0);
   assert.equal(readFileSync(bundle, 'utf8'), original);
+  const privatePath = join(keys, 'release-key.pem');
+  const previous = readFileSync(join(capture, 'TV_RELEASE_PEM'));
+  const validPrivate = readFileSync(privatePath);
+  copyFileSync(join(keys, 'release-public.pem'), privatePath);
+  assert.notEqual(run().status, 0);
+  assert.deepEqual(readFileSync(join(capture, 'TV_RELEASE_PEM')), previous);
+  writeFileSync(privatePath, validPrivate);
   rmSync(bundle);
   assert.notEqual(run().status, 0);
   assert.equal(existsSync(bundle), false);
