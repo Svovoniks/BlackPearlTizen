@@ -151,6 +151,33 @@ test('TV preparation, promotion, resume, seek, cancellation and decoder fallback
   await page.waitForFunction(() => !!document.querySelector('video').src);
   await page.evaluate(() => player.prepare());
   assert.deepEqual(await page.evaluate(() => messages.map((m) => m.type)), ['prepare-stream', 'discard-stream']);
+  // Buffer an upcoming clip while the current one is still playing on
+  // the TV's single video element. Only watch may replace that source.
+  const before = await page.evaluate(async () => {
+    messages.length = 0;
+    await player.open({ id: '0' }, 0);
+    const v = document.querySelector('video');
+    player.prepare({ id: '1', level: 'video' });
+    return { src: v.src, time: v.currentTime };
+  });
+  await page.waitForFunction(() => player.warm?.direct);
+  const current = await page.evaluate(async () => {
+    await player.warm.direct.prefetch();
+    const v = document.querySelector('video');
+    return { src: v.src, paused: v.paused, time: v.currentTime };
+  });
+  assert.equal(current.src, before.src);
+  assert.equal(current.paused, false);
+  assert.ok(current.time >= before.time);
+  assert.deepEqual(await page.evaluate(() => messages.map((m) => m.type)), ['watch', 'prepare-stream']);
+  const next = await page.evaluate(async () => {
+    await player.open({ id: '1', level: 'video' }, undefined, {}, false, true);
+    const v = document.querySelector('video');
+    const result = [!!messages.at(-1).prepared, v.readyState >= 3, v.paused, player.stream.id];
+    player.stop(false);
+    return result;
+  });
+  assert.deepEqual(next, [true, true, true, '1']);
   // A capability claim alone cannot guarantee actual decoder support.
   await page.evaluate(async () => {
     messages.length = 0;

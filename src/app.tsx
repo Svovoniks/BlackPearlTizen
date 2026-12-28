@@ -26,13 +26,25 @@ import {
   type Deck,
   type Shelf
 } from './catalog';
+import { CameraShow, choices, chooseOption, cameraFiles, settings as slideSettings } from './camera';
 import './tv.css';
 
 const root = document.getElementById('app')!;
 const video = document.createElement('video');
 video.playsInline = true;
 document.body.prepend(video);
-manageScreenSaver(video);
+const suppress = manageScreenSaver(video);
+let viewer: CameraShow | undefined;
+let cameraSettings = false;
+let cameraMenu = -1;
+let selecting = false;
+const picked = new Map<string, string>();
+let preparing = false;
+function clearCameraSelection() {
+  picked.clear();
+  selecting = cameraSettings = preparing = false;
+  cameraMenu = -1;
+}
 let link: Link | undefined,
   player: Player | undefined,
   pair: Pair | null = null;
@@ -64,6 +76,7 @@ type Page = Shelf & {
   hero?: Message;
   seasons?: Message[];
   refreshOnReturn?: boolean;
+  cameraLimit?: number;
   focus?: string;
   scroll?: number;
   key: number;
@@ -127,12 +140,14 @@ function run(task: Promise<unknown>) {
   void task.catch((e) => toast(err(e)));
 }
 function draw(id?: string) {
-  player?.prepare(phase === 'online' && !player.active && page().detail ? page().hero : undefined);
+  if (!viewer) player?.prepare(phase === 'online' && !player.active && page().detail ? page().hero : undefined);
   video.hidden = !player?.stream;
   render(<App />, root);
-  if (id || (!busy && document.activeElement === document.body)) focus(id);
+  if (!viewer && (id || (!busy && document.activeElement === document.body))) focus(id);
 }
 function reset() {
+  closeViewer(false);
+  clearCameraSelection();
   clearTimeout(retry);
   clearTimeout(expires);
   loadId++;
@@ -208,6 +223,13 @@ function connect() {
           void savePair(pair).then((ok) => {
             if (!ok) toast('Secure storage unavailable. Pairing lasts until the app closes.');
           });
+          if (attempt.camera && !nav.includes('My Camera')) nav.splice(4, 0, 'My Camera');
+          if (!attempt.camera && nav.includes('My Camera')) nav.splice(nav.indexOf('My Camera'), 1);
+          if (tab === 'My Camera') {
+            pages = [home()];
+            tab = attempt.camera ? 'My Camera' : 'Home';
+            pages[0].title = tab;
+          }
           player = new Player(video, attempt, changed, toast);
           player.autoplay = autoplay;
           report();
@@ -225,6 +247,8 @@ function connect() {
       (reason) => {
         if (link !== attempt) return;
         phase = 'waiting';
+        closeViewer(false);
+        clearCameraSelection();
         player?.stop(false);
         player = undefined;
 
@@ -246,6 +270,7 @@ function connect() {
 let wasActive = false;
 let restoreControl: string | undefined;
 function changed() {
+  if (viewer) return draw();
   const active = !!player?.active;
   if (!active) priorControl = restoreControl = undefined;
   // Seeking outside the buffered range creates a new stream and briefly
@@ -283,6 +308,7 @@ function idle() {
     !sheet &&
     !page().detail &&
     !player?.active &&
+    !viewer &&
     Date.now() - lastInput > 90000 &&
     Date.now() > updateUntil
   );
@@ -292,7 +318,7 @@ function report() {
     link?.send({
       type: 'tv-state',
       revision: ++revision,
-      state: player.status(),
+      state: viewer ? { ...player.status(), title: '', id: undefined, audio: [], subtitle: [] } : player.status(),
       idle: idle(),
       version: __VERSION__
     });
@@ -317,7 +343,12 @@ async function command(m: Message) {
     lastInput = Date.now();
     const v = m.value;
     if (m.action === 'key') input(v);
-    else if (m.action === 'play') await play(v, v.positionMs);
+    else if (viewer) {
+      if (m.action === 'stop') closeViewer();
+      else if (m.action === 'toggle') await viewer.toggle();
+      else if (m.action === 'next' || m.action === 'previous') viewer.step(m.action === 'next' ? 1 : -1);
+      else throw Error('Close My Camera playback first.');
+    } else if (m.action === 'play') await play(v, v.positionMs);
     else if (m.action === 'stop' && player.active) player.stop();
     else if (m.action === 'search') {
       if (player.active) throw Error('Stop playback to search.');
@@ -361,6 +392,7 @@ async function command(m: Message) {
 function navigate(title: string, query = '') {
   sheet = '';
   tab = title;
+  clearCameraSelection();
   const p = home();
   p.title = title;
   if (title !== 'Home' && title !== 'Mystery pick')
@@ -482,6 +514,8 @@ function searchAsYouType(value: string) {
     }, 180);
 }
 async function load(liveSearch = false) {
+  preparing = false;
+  cameraMenu = -1;
   const id = ++loadId,
     p = page(),
     owner = link!;
@@ -500,7 +534,17 @@ async function load(liveSearch = false) {
   const fresh: Page = { ...p, ...shelf({ ...p.filters }), fetching: false };
   draw();
   try {
-    if (tab === 'Queues' && pages.length === 1) {
+    if (tab === 'My Camera') {
+      const items = await cameraFiles(
+        owner,
+        { folder: p.filters.folder, keep: [...picked.keys()] },
+        () => id === loadId
+      );
+      if (!items) return;
+      fresh.items = items;
+      fresh.total = items.length;
+      fresh.next = 1;
+    } else if (tab === 'Queues' && pages.length === 1) {
       const m = await owner.ask('queues', {});
       fresh.items = m.queues.map((q: Message) => ({
         ...q,
@@ -661,6 +705,16 @@ function leaveTimeline() {
   reveal();
 }
 function back() {
+  if (viewer) return closeViewer();
+  if (cameraMenu >= 0) return menuFor(-1);
+  if (tab === 'My Camera' && cameraSettings && !onRail()) {
+    cameraSettings = false;
+    return draw('camera-settings');
+  }
+  if (tab === 'My Camera' && selecting && !onRail()) {
+    selecting = false;
+    return draw('camera-select');
+  }
   if (sheet) {
     const prior = sheet;
     sheet = '';
@@ -694,7 +748,7 @@ function back() {
       pages.pop();
       loadId++;
       busy = false;
-      if (page().refreshOnReturn) void load();
+      if (tab === 'My Camera' || page().refreshOnReturn) void load();
       else restore();
       return;
     }
@@ -706,7 +760,33 @@ function input(key: string) {
   if (Date.now() < updateUntil) return;
   lastInput = Date.now();
   if (key === 'Back') return back();
+  if (viewer) {
+    if (key === 'Stop' || key === 'Up') return closeViewer();
+    if (key === 'Rewind' || key === 'Forward') return run(viewer.seek(key === 'Forward' ? 10000 : -10000));
+    if (key === 'Left' || key === 'Previous') return viewer.step(-1);
+    if (key === 'Right' || key === 'Next') return viewer.step(1);
+    if (
+      key === 'Toggle' ||
+      key === 'Down' ||
+      key === 'OK' ||
+      (key === 'Play' && !viewer.playing) ||
+      (key === 'Pause' && viewer.playing)
+    )
+      return run(viewer.toggle());
+    return viewer.reveal();
+  }
   const description = document.activeElement as HTMLElement;
+  if (cameraMenu >= 0) {
+    if (key === 'OK') description.click();
+    else if (key === 'Left' || key === 'Right') {
+      const next = cameraMenu + (key === 'Left' ? -1 : 1);
+      if (slideSettings[next]) menuFor(next);
+    } else if (key === 'Down' || key === 'Up') {
+      const next = Number(description.dataset.value || choices[cameraMenu]) + (key === 'Up' ? -1 : 1);
+      if (next > 0 && next < slideSettings[cameraMenu].length) focus('slide-value-' + next);
+    }
+    return;
+  }
   if (sheet === 'address') {
     if (key === 'Down' && description instanceof HTMLInputElement) return focus('address-back');
     if (key === 'Up') return focus('pc-draft');
@@ -814,7 +894,7 @@ const arrows = arrowShortcuts(input);
 window.addEventListener('blur', arrows.cancel);
 document.addEventListener('keyup', (e) => arrows.release(keyNames[e.keyCode]));
 document.addEventListener('keydown', (e) => {
-  const key = keyNames[e.keyCode];
+  const key = viewer && e.keyCode === 32 ? 'Toggle' : keyNames[e.keyCode];
   if (!key) return;
   // Samsung's on-screen keyboard reports Done and Cancel separately from
   // Enter and Back. Keep arrow keys available for text editing.
@@ -836,7 +916,14 @@ document.addEventListener('keydown', (e) => {
   const upInLibrary = key === 'Up' && holdTop && !sheet && document.activeElement?.closest('main.library');
   // A jump can land on the Search input while the remote is still repeating Up.
   if (upInLibrary && e.repeat) return;
-  if ((horizontal && holdActions) || (upInLibrary && !(e.target instanceof HTMLInputElement))) {
+  // My Camera has its own labelled four-arrow controls. The gallery and
+  // dropdowns need Select and Back even on a remote without dedicated keys.
+  const inCamera = tab === 'My Camera' && phase === 'online' && !onRail() && !viewer;
+  if (viewer && e.repeat && (key === 'Down' || key === 'Up')) return;
+  if (
+    (horizontal && (holdActions || inCamera)) ||
+    (upInLibrary && cameraMenu < 0 && !(e.target instanceof HTMLInputElement))
+  ) {
     if (!e.repeat && Date.now() >= updateUntil) {
       lastInput = Date.now();
       arrows.press(key);
@@ -851,9 +938,11 @@ document.addEventListener('keydown', (e) => {
   )
     input(key);
 });
-document.addEventListener('pointerdown', () => {
+document.addEventListener('pointerdown', (event) => {
   lastInput = Date.now();
-  if (player?.active) reveal();
+  if (cameraMenu >= 0 && !(event.target as Element).closest('.slide-picker')) menuFor(-1);
+  if (viewer) viewer.reveal();
+  else if (player?.active) reveal();
 });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
@@ -874,7 +963,7 @@ function Poster({ item, wide = false }: { item: Message; wide?: boolean }) {
   useEffect(() => {
     set('');
     const owner = link;
-    if (!item.artwork || !owner) return;
+    if ((!item.artwork && !item.camera) || !owner) return;
     const main = frame.current?.closest('main');
     // The PC caps the Home shelves. Keep artwork we have visited until we
     // leave Home, so a jump back doesn't fetch and decode each row again.
@@ -892,7 +981,7 @@ function Poster({ item, wide = false }: { item: Message; wide?: boolean }) {
       if (pending) return;
       const request = (pending = new AbortController());
       owner.media
-        .get('art/' + item.artwork + (wide ? '/1120' : '/360'), request.signal)
+        .get(item.camera || 'art/' + item.artwork + (wide ? '/1120' : '/360'), request.signal)
         .then((data) => {
           if (request.signal.aborted) return;
           src = URL.createObjectURL(new Blob([data], { type: 'image/jpeg' }));
@@ -921,7 +1010,7 @@ function Poster({ item, wide = false }: { item: Message; wide?: boolean }) {
       observer?.disconnect();
       release();
     };
-  }, [item.artwork, link, wide]);
+  }, [item.artwork, item.camera, link, wide]);
   return (
     <span ref={frame} class="art" style={wide && url ? { '--poster': 'url(' + url + ')' } : undefined}>
       {url ? (
@@ -1851,6 +1940,311 @@ function Browse({ p }: { p: Page }) {
     </>
   );
 }
+function menuFor(index: number) {
+  const previous = cameraMenu;
+  cameraMenu = index;
+  draw(index < 0 ? 'slide-' + previous : 'slide-value-' + choices[index]);
+}
+function pickFolder(id: string, title: string) {
+  if (preparing) {
+    loadId++;
+    preparing = false;
+  }
+  if (picked.has(id)) picked.delete(id);
+  else picked.set(id, title);
+  draw();
+}
+function cameraRoots(): string[] {
+  const p = page();
+  return p.filters.folder ? [p.filters.folder] : p.items.filter((e) => e.level === 'folder').map((e) => e.id);
+}
+async function startSlides() {
+  if (!link || viewer || busy || preparing) return;
+  if (!link.cameraFolders) return openViewer();
+  const folders = picked.size ? [...picked.keys()] : cameraRoots();
+  const id = ++loadId;
+  preparing = true;
+  draw();
+  try {
+    const files = await cameraFiles(link, { folders }, () => id === loadId);
+    if (!files) return;
+    if (!files.length) return toast('No photos or videos found in these folders or their subfolders.');
+    openViewer(undefined, files);
+  } catch (e) {
+    if (id === loadId) toast(err(e));
+  } finally {
+    if (id === loadId) {
+      preparing = false;
+      draw();
+    }
+  }
+}
+function openViewer(selected?: Message, files = page().items) {
+  if (!link || !player || viewer) return;
+  remember();
+  cameraMenu = -1;
+  if (preparing && selected) {
+    loadId++;
+    preparing = false;
+  }
+  viewer = new CameraShow(
+    files,
+    selected,
+    link,
+    player,
+    video,
+    draw,
+    closeViewer,
+    suppress,
+    selected && link.cameraFolders ? cameraRoots() : undefined
+  );
+  void viewer.show();
+}
+function closeViewer(restoreGrid = true) {
+  if (!viewer) return;
+  viewer.close();
+  viewer = undefined;
+  if (restoreGrid) restore();
+}
+function Camera({ p }: { p: Page }) {
+  const limit = p.cameraLimit || 60;
+  const media = picked.size > 0 || p.items.some((e) => link?.cameraFolders || e.level !== 'folder');
+  return (
+    <>
+      <div class="heading title camera-heading">
+        {pages.length > 1 && (
+          <button class="round" data-focus="camera-up" aria-label="Back" onClick={back}>
+            <Icon name="back" />
+          </button>
+        )}
+        <h1 class="camera-title">{p.title}</h1>
+        <button data-focus="camera-refresh" aria-label="Refresh" onClick={() => void load()}>
+          <Icon name="restart" />
+        </button>
+        {link?.cameraFolders && (
+          <button
+            data-focus="camera-select"
+            aria-pressed={selecting}
+            onClick={() => {
+              selecting = !selecting;
+              draw(selecting && p.items[0]?.level === 'folder' ? 'first' : 'camera-select');
+            }}
+          >
+            <Icon name={selecting ? 'check' : 'folder'} />
+            {selecting ? 'Done' : 'Select folders'}
+          </button>
+        )}
+        <button
+          data-focus="camera-settings"
+          aria-expanded={cameraSettings}
+          onClick={() => {
+            cameraSettings = !cameraSettings;
+            draw(cameraSettings ? 'slide-0' : 'camera-settings');
+          }}
+        >
+          <Icon name="Settings" /> Slideshow settings
+        </button>
+        {media && !busy && (
+          <button class="primary" data-focus="camera-start" onClick={() => void startSlides()}>
+            <Icon name="play" /> {preparing ? 'Loading…' : 'Slideshow'}
+          </button>
+        )}
+      </div>
+      {cameraSettings && (
+        <div class="slide-options">
+          {slideSettings.map((values, i) => (
+            <div class="slide-picker" key={i}>
+              <button
+                data-focus={'slide-' + i}
+                aria-expanded={cameraMenu === i}
+                aria-haspopup="listbox"
+                onClick={() => menuFor(cameraMenu === i ? -1 : i)}
+              >
+                {values[0]} <strong>{values[choices[i]]}</strong>
+                <Icon name="down" />
+              </button>
+              {cameraMenu === i && (
+                <div class="slide-menu" role="listbox" aria-label={values[0]} data-modal>
+                  {values.slice(1).map((value, j) => (
+                    <button
+                      key={value}
+                      role="option"
+                      aria-selected={choices[i] === j + 1}
+                      data-focus={'slide-value-' + (j + 1)}
+                      data-value={j + 1}
+                      onClick={() => {
+                        chooseOption(i, j + 1);
+                        menuFor(-1);
+                      }}
+                    >
+                      {value}
+                      {choices[i] === j + 1 && <Icon name="check" />}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+      {((selecting && p.filters.folder) || picked.size > 0) && (
+        <div class="camera-selection">
+          {picked.size > 0 && (
+            <span>
+              <strong>{picked.size} selected</strong>　{[...picked.values()].join(' · ')}
+            </span>
+          )}
+          {selecting && p.filters.folder && (
+            <button
+              data-focus="camera-here"
+              aria-pressed={picked.has(p.filters.folder)}
+              onClick={() => pickFolder(p.filters.folder, p.title)}
+            >
+              {picked.has(p.filters.folder) ? (
+                <>
+                  <Icon name="check" /> This folder
+                </>
+              ) : (
+                'Add this folder'
+              )}
+            </button>
+          )}
+          {picked.size > 0 && (
+            <button
+              data-focus="camera-clear"
+              onClick={() => {
+                if (preparing) {
+                  loadId++;
+                  preparing = false;
+                }
+                picked.clear();
+                draw('camera-select');
+              }}
+            >
+              Clear all
+            </button>
+          )}
+        </div>
+      )}
+      {busy ? (
+        <p>Opening folder…</p>
+      ) : p.error ? (
+        <p>{p.error}</p>
+      ) : !p.items.length ? (
+        <p>
+          {pages.length === 1
+            ? 'Add a camera folder in Settings → Folders on the PC.'
+            : 'No photos, videos or folders here.'}
+        </p>
+      ) : (
+        <>
+          <div class="grid camera-grid">
+            {p.items.slice(0, limit).map((e, i) => (
+              <button
+                key={e.id}
+                class="card"
+                aria-pressed={e.level === 'folder' && selecting ? picked.has(e.id) : undefined}
+                data-slot={i}
+                data-focus={i ? 'file-' + e.id : 'first'}
+                onClick={() => {
+                  if (e.level === 'folder') {
+                    if (selecting) return pickFolder(e.id, e.title);
+                    cameraSettings = false;
+                    push(e.title, { folder: e.id });
+                  } else openViewer(e);
+                }}
+              >
+                <span class="cover">
+                  {e.level === 'folder' ? (
+                    <span class="camera-folder">
+                      <Icon name="folder" />
+                      {(selecting || picked.has(e.id)) && (
+                        <span class={'folder-check' + (picked.has(e.id) ? ' picked' : '')}>
+                          {picked.has(e.id) && <Icon name="check" />}
+                        </span>
+                      )}
+                    </span>
+                  ) : (
+                    <Poster item={{ ...e, camera: 'camera/' + e.id + '/thumb' }} />
+                  )}
+                  {e.level === 'video' && (
+                    <span class="elapsed">
+                      <Icon name="play" />
+                    </span>
+                  )}
+                </span>
+                <strong>{e.title}</strong>
+              </button>
+            ))}
+          </div>
+          {limit < p.items.length && (
+            <button
+              onClick={() => {
+                p.cameraLimit = limit + 60;
+                draw('file-' + p.items[limit].id);
+              }}
+            >
+              Show more
+            </button>
+          )}
+        </>
+      )}
+    </>
+  );
+}
+function CameraViewer({ show }: { show: CameraShow }) {
+  const action = (key: string, label: string) => (
+    <button
+      aria-keyshortcuts={'Arrow' + key}
+      class={show.feedback === key ? 'pressed' : ''}
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={() => input(key)}
+    >
+      <kbd aria-hidden="true" class={'arrow-' + key}>
+        <Icon name="back" />
+      </kbd>
+      {label}
+    </button>
+  );
+  return (
+    <div class="camera-viewer" onMouseMove={() => show.reveal()}>
+      {show.error ? (
+        <p>{show.error}</p>
+      ) : show.url ? (
+        <img
+          key={show.url}
+          class={show.transition}
+          src={show.url}
+          alt={show.imageTitle}
+          onAnimationEnd={() => show.finishTransition()}
+        />
+      ) : (
+        !show.ready && !show.holdingFrame && <p>Opening…</p>
+      )}
+      {show.visible && (
+        <div class="camera-controls">
+          {action('Up', 'Back')}
+          <strong>
+            {show.index + 1} / {show.files.length}　{show.current.title}
+          </strong>
+          {action('Left', 'Previous')}
+          {action(
+            'Down',
+            show.preparing
+              ? 'Loading…'
+              : show.playing
+                ? 'Pause'
+                : show.auto || show.current.level === 'video'
+                  ? 'Play'
+                  : 'Slideshow'
+          )}
+          {action('Right', 'Next')}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Library() {
   const p = page();
   return (
@@ -1860,7 +2254,15 @@ function Library() {
         class={'library' + (p.detail ? ' detail' : p.filters.home && tab === 'Home' ? ' home' : '')}
         key={p.key}
       >
-        {p.detail ? <Detail p={p} /> : tab === 'Settings' ? <Settings /> : <Browse p={p} />}
+        {p.detail ? (
+          <Detail p={p} />
+        ) : tab === 'Settings' ? (
+          <Settings />
+        ) : tab === 'My Camera' ? (
+          <Camera p={p} />
+        ) : (
+          <Browse p={p} />
+        )}
       </main>
     </>
   );
@@ -2052,7 +2454,15 @@ function Playback({ p }: { p: Player }) {
 function App() {
   return (
     <>
-      {phase !== 'online' ? <Setup /> : player?.active ? <Playback p={player} /> : <Library />}
+      {phase !== 'online' ? (
+        <Setup />
+      ) : viewer ? (
+        <CameraViewer show={viewer} />
+      ) : player?.active ? (
+        <Playback p={player} />
+      ) : (
+        <Library />
+      )}
       {sheet === 'address' && <ChangeAddress />}
       {sheet === 'forget' && <ConfirmForget />}
       {notice && (

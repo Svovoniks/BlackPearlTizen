@@ -120,11 +120,16 @@ export function manageScreenSaver(video: HTMLVideoElement) {
       // Unsupported on some devices and in the browser test player.
     }
   };
-  const restore = () => setSuppressed(false);
+  let slideshow = false;
+  const restore = () => setSuppressed(slideshow && !document.hidden);
   video.addEventListener('playing', () => setSuppressed(!document.hidden && !video.paused && !video.ended));
   for (const event of ['pause', 'ended', 'emptied', 'error']) video.addEventListener(event, restore);
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) restore();
   });
-  window.addEventListener('pagehide', restore);
+  window.addEventListener('pagehide', () => setSuppressed(false));
+  return (active: boolean) => {
+    slideshow = active;
+    setSuppressed(!document.hidden && (active || (!video.paused && !video.ended)));
+  };
 }

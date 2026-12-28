@@ -1,0 +1,321 @@
+import { chromium } from 'playwright';
+import { pathToFileURL } from 'node:url';
+import { resolve } from 'node:path';
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+test('offline TV preview supports the remote, menus and a mixed slideshow', async (t) => {
+  const b = await chromium.launch(process.env.CHROME_CHANNEL ? { channel: process.env.CHROME_CHANNEL } : {});
+  t.after(() => b.close());
+  const p = await b.newPage({ viewport: { width: 1550, height: 910 } });
+  const errors = [];
+  p.on('pageerror', (e) => errors.push(e.message));
+  p.on('request', (r) => {
+    if (/^https?:/.test(r.url())) errors.push(r.url());
+  });
+  p.setDefaultTimeout(5500);
+  const preview = resolve(process.env.TV_PREVIEW || 'artifacts/BlackPearl-TV-Test.html');
+  await p.goto(pathToFileURL(preview).href);
+  const f = p.frameLocator('#tv');
+  const control = (id) => f.locator('[data-focus="' + id + '"]');
+  const visit = async (label) => {
+    await p.locator('#jump').selectOption({ label });
+  };
+  const remote = (key) => p.locator('[data-key="' + key + '"]').click();
+  await f.locator('main, .camera-viewer').first().waitFor();
+  await visit('Camera roll');
+  await f.locator('.camera-grid img').nth(6).waitFor();
+  await control('camera-select').click();
+  await remote('OK');
+  await remote('Right');
+  await remote('OK');
+  await f.getByText('2 selected', { exact: true }).waitFor();
+  await control('camera-settings').click();
+  await remote('OK');
+  await f.locator('.slide-menu').waitFor();
+  await remote('Down');
+  await remote('OK');
+  assert.match(await control('slide-0').innerText(), /8 s/);
+  await control('slide-0').click();
+  await control('slide-value-1').click();
+  await control('slide-1').click();
+  await control('slide-value-2').click();
+  await control('slide-2').click();
+  assert.equal(await p.locator('#notes, textarea, #mark, #saved, #info').count(), 0);
+  await f.locator('.slide-menu').waitFor();
+  await remote('Back');
+  await control('camera-start').click();
+  await f.locator('.camera-viewer img').waitFor();
+  assert.match(await f.locator('.camera-controls strong').innerText(), /1 \/ 6/);
+  await remote('Right');
+  await remote('Right');
+  const video = f.locator('video');
+  const waitForFrames = () =>
+    p.waitForFunction(() => {
+      const v = document.querySelector('#tv').contentDocument.querySelector('video');
+      return (
+        !v.hidden &&
+        v.currentSrc.startsWith('data:video/webm;') &&
+        v.videoWidth > 0 &&
+        v.currentTime > 0.25 &&
+        v.getVideoPlaybackQuality().totalVideoFrames > 2
+      );
+    });
+  await waitForFrames();
+  await remote('OK');
+  await f.getByText('Play', { exact: true }).waitFor();
+  const pausedAt = await video.evaluate((v) => {
+    // Inspect the first animated frame, before the new photo covers the clip.
+    document.addEventListener('animationstart', (event) => {
+      if (event.animationName !== 'slide-in' || !event.target.matches('.camera-viewer img')) return;
+      const old = document.querySelector('canvas.camera-held-frame');
+      const pixels = old?.getContext('2d').getImageData(old.width / 2, old.height / 2, 1, 1).data;
+      v.dataset.overlap = String(!!pixels && pixels[0] + pixels[1] + pixels[2] > 0);
+    });
+    // Capture the native event before the slideshow clears the media source.
+    v.addEventListener(
+      'ended',
+      (e) => {
+        v.dataset.finished = String(e.isTrusted && v.ended);
+        const ended = performance.now();
+        // Sample from the media event itself. Querying the large preview iframe
+        // from the test process can take most of the two-second hold.
+        setTimeout(() => {
+          v.dataset.holding = String(v.ended && !v.hidden && v.videoWidth > 0);
+        }, 750);
+        const observer = new MutationObserver(() => {
+          if (v.hasAttribute('src')) return;
+          v.dataset.heldMs = String(performance.now() - ended);
+          observer.disconnect();
+        });
+        observer.observe(v, { attributeFilter: ['src'] });
+      },
+      { capture: true, once: true }
+    );
+    return v.currentTime;
+  });
+  await p.waitForTimeout(250);
+  assert.equal(await video.evaluate((v) => v.currentTime), pausedAt);
+  await remote('Down');
+  await f.locator('video[data-holding="true"]').waitFor({ state: 'attached', timeout: 7500 });
+  await f.locator('.camera-viewer img[alt="04 Evening light.jpg"]').waitFor();
+  assert.ok(Number(await video.getAttribute('data-held-ms')) >= 2000);
+  assert.equal(await video.getAttribute('data-finished'), 'true');
+  await f.locator('video[data-overlap]').waitFor({ state: 'attached' });
+  assert.equal(await video.getAttribute('data-overlap'), 'true');
+  await f.locator('.camera-held-frame').waitFor({ state: 'detached' });
+  assert.equal(await video.getAttribute('src'), null);
+  await remote('Back');
+  await f.locator('.camera-grid').waitFor();
+  await visit('Slideshow settings');
+  await control('slide-0').click();
+  await control('slide-value-7').click();
+  await p.reload();
+  await f.locator('main, .camera-viewer').first().waitFor();
+  await visit('Slideshow settings');
+  assert.match(await control('slide-0').innerText(), /30 s/);
+  await visit('Home');
+  await f.locator('.home .card').first().waitFor();
+  for (const label of ['Details', 'Series', 'Player', 'Setup', 'My Camera', 'Camera roll']) {
+    await visit(label);
+    await p.waitForTimeout(180);
+    assert.ok((await f.locator('#app').innerText()).length > 0);
+  }
+  // Visiting the simulated movie player must leave native camera playback usable.
+  await f.getByText('04 In the garden.webm', { exact: true }).click();
+  await waitForFrames();
+  await remote('Up');
+  await f.locator('[data-focus="file-roll1"]:focus').waitFor();
+  assert.equal(await video.getAttribute('src'), null);
+  assert.deepEqual(errors, []);
+});
+
+test('four arrows cover recursive playback, settings and folder selection with default preferences', async (t) => {
+  const b = await chromium.launch(process.env.CHROME_CHANNEL ? { channel: process.env.CHROME_CHANNEL } : {});
+  t.after(() => b.close());
+  const p = await b.newPage({ viewport: { width: 1280, height: 800 } });
+  p.setDefaultTimeout(6000);
+  const errors = [];
+  p.on('pageerror', (e) => errors.push(e.message));
+  const preview = resolve(process.env.TV_PREVIEW || 'artifacts/BlackPearl-TV-Test.html');
+  await p.goto(pathToFileURL(preview).href);
+  const f = p.frames()[1];
+  await f.locator('main, .camera-viewer').first().waitFor();
+  await p.locator('#jump').selectOption({ label: 'Camera roll' });
+  const focused = (id) => f.locator('[data-focus="' + id + '"]:focus').waitFor();
+  const key = (dir, delay = 35) => p.keyboard.press('Arrow' + dir, { delay });
+  const move = async (...dirs) => {
+    for (const dir of dirs) await key(dir);
+  };
+  const select = () => key('Right', 850);
+  const back = () => key('Left', 850);
+  const count = async (i, total) =>
+    f
+      .locator('.camera-controls strong')
+      .filter({ hasText: i + ' / ' + total })
+      .waitFor();
+  await focused('first');
+  await move('Up', 'Right', 'Right', 'Right', 'Right');
+  await focused('camera-start');
+  await select();
+  await count(1, 15);
+  const bar = f.locator('.camera-controls');
+  for (const [dir, label] of Object.entries({ Up: 'Back', Left: 'Previous', Down: 'Pause', Right: 'Next' }))
+    assert.equal(await bar.locator('[aria-keyshortcuts="Arrow' + dir + '"]').innerText(), label);
+  await bar.waitFor({ state: 'hidden' });
+  await key('Down');
+  await bar.getByText('Play', { exact: true }).waitFor();
+  await key('Down');
+  await bar.getByText('Pause', { exact: true }).waitFor();
+  await key('Right');
+  await count(2, 15);
+  await key('Left');
+  await count(1, 15);
+  await key('Up');
+  await focused('camera-start');
+  await key('Left');
+  await select();
+  await focused('slide-0');
+  await select();
+  await key('Down');
+  await select();
+  assert.match(await f.locator('[data-focus="slide-0"]').innerText(), /8 s/);
+  await select();
+  await key('Up');
+  await back();
+  await focused('slide-0');
+  assert.match(await f.locator('[data-focus="slide-0"]').innerText(), /8 s/);
+  await back();
+  await focused('camera-settings');
+  await key('Left');
+  await select();
+  await focused('first');
+  await select();
+  await key('Right');
+  await select();
+  await f.getByText('2 selected', { exact: true }).waitFor();
+  await back();
+  await focused('camera-select');
+  await move('Right', 'Right');
+  await select();
+  await count(1, 6);
+  await key('Left');
+  await count(6, 6);
+  await bar.getByText(/06 Ripples/).waitFor();
+  await key('Up');
+  await focused('camera-start');
+
+  await p.locator('#jump').selectOption({ label: 'My Camera' });
+  await focused('first');
+  await move('Up', 'Right', 'Right', 'Right');
+  await focused('camera-start');
+  await select();
+  await count(1, 18);
+  await key('Up');
+  await p.locator('#jump').selectOption({ label: 'Camera roll' });
+  await focused('first');
+  await move('Right', 'Right', 'Right');
+  await select();
+  await count(1, 7);
+  await key('Down');
+  await count(1, 15);
+  await bar.getByText(/03 At the lake/).waitFor();
+  await key('Up');
+  await focused('file-roll0');
+
+  // Optional holds stay usable alongside the direct viewer arrows.
+  await p.locator('#jump').selectOption({ label: 'Controls' });
+  await f.locator('[data-focus="hold-actions"]').click();
+  await p.locator('#jump').selectOption({ label: 'Slideshow' });
+  await count(1, 6);
+  await select();
+  await bar.getByText('Play', { exact: true }).waitFor();
+  await back();
+  await f.locator('.camera-grid').waitFor();
+  assert.deepEqual(errors, []);
+});
+
+test('Slide darkens the old picture as the new picture moves over it without black bars', async (t) => {
+  const b = await chromium.launch(process.env.CHROME_CHANNEL ? { channel: process.env.CHROME_CHANNEL } : {});
+  t.after(() => b.close());
+  const p = await b.newPage({ viewport: { width: 1280, height: 800 } });
+  p.setDefaultTimeout(6000);
+  await p.goto(pathToFileURL(resolve(process.env.TV_PREVIEW || 'artifacts/BlackPearl-TV-Test.html')).href);
+  const f = p.frames()[1];
+  await f.locator('main, .camera-viewer').first().waitFor();
+  await p.locator('#jump').selectOption({ label: 'Slideshow settings' });
+  for (const [setting, value] of [
+    [0, 1],
+    [1, 2]
+  ]) {
+    await f.locator(`[data-focus="slide-${setting}"]`).click();
+    await f.locator(`[data-focus="slide-value-${value}"]`).click();
+  }
+  await p.locator('#jump').selectOption({ label: 'Slideshow' });
+  const overlap = await f.evaluate(
+    () =>
+      new Promise((resolve) => {
+        const timeout = setTimeout(() => resolve(null), 5000);
+        document.addEventListener('animationstart', (event) => {
+          if (event.animationName !== 'slide-in') return;
+          clearTimeout(timeout);
+          const old = document.querySelector('img.camera-held-frame');
+          const incoming = event.target;
+          for (const layer of [old, incoming]) {
+            for (const animation of layer.getAnimations()) {
+              animation.currentTime = animation.effect.getTiming().duration / 2;
+            }
+          }
+          resolve({
+            dimming: getComputedStyle(old).filter,
+            moving: incoming.getBoundingClientRect().left > 0,
+            background: getComputedStyle(incoming).backgroundColor
+          });
+        });
+      })
+  );
+  assert.deepEqual(overlap, { dimming: 'brightness(0.5)', moving: true, background: 'rgba(0, 0, 0, 0)' });
+  await f.locator('.camera-held-frame').waitFor({ state: 'detached' });
+});
+
+test('Down from each camera header button visits the open settings before selection and files', async (t) => {
+  const b = await chromium.launch(process.env.CHROME_CHANNEL ? { channel: process.env.CHROME_CHANNEL } : {});
+  t.after(() => b.close());
+  const p = await b.newPage({ viewport: { width: 1280, height: 800 } });
+  p.setDefaultTimeout(5000);
+  await p.goto(pathToFileURL(resolve(process.env.TV_PREVIEW || 'artifacts/BlackPearl-TV-Test.html')).href);
+  const f = p.frames()[1];
+  await f.locator('main, .camera-viewer').first().waitFor();
+  const key = (dir) => p.keyboard.press('Arrow' + dir);
+  const byId = (id) => f.locator('[data-focus="' + id + '"]');
+  const header = f.locator('.camera-heading button');
+  const checkRow = async () => {
+    for (const button of await header.all()) {
+      const id = await button.getAttribute('data-focus');
+      await button.focus();
+      await key('Down');
+      assert.equal(await f.locator('.slide-options button:focus').count(), 1, id);
+      await key('Up');
+      assert.equal(await f.locator('.camera-heading button:focus').count(), 1, id);
+    }
+  };
+  await p.locator('#jump').selectOption({ label: 'Slideshow settings' });
+  await byId('slide-0').waitFor();
+  assert.equal(await header.count(), 5);
+  await checkRow();
+  await byId('camera-select').click();
+  await checkRow();
+  assert.doesNotMatch(await f.locator('main').innerText(), /Hold ←|Hold →|Subfolders are included/);
+  await byId('camera-start').focus();
+  await key('Down');
+  await key('Down');
+  await f.locator('[data-focus="camera-here"]:focus').waitFor();
+  await p.keyboard.press('ArrowRight', { delay: 850 });
+  await f.getByText('1 selected', { exact: true }).waitFor();
+  await checkRow();
+  await p.locator('#jump').selectOption({ label: 'My Camera' });
+  await byId('camera-settings').click();
+  await byId('slide-0').waitFor();
+  assert.equal(await header.count(), 4);
+  await checkRow();
+});

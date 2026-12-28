@@ -187,6 +187,7 @@ export class Direct {
   private input: Input;
   private tracks: Promise<ReturnType<typeof fragments>[]>;
   private primed?: ReturnType<Direct['prime']>;
+  private initial?: ReturnType<Direct['firstFragments']>;
   private resume!: () => void;
   private readonly activated = new Promise<void>((done) => {
     this.resume = done;
@@ -219,6 +220,15 @@ export class Direct {
       return tracks;
     })();
   }
+  private async firstFragments() {
+    const tracks = await this.tracks;
+    return Promise.all(tracks.map((track) => track.next()));
+  }
+  // A slideshow may still be using the TV's only video surface. Read and
+  // remux the first pieces without attaching a new MediaSource to it.
+  prefetch() {
+    return (this.initial ??= this.firstFragments());
+  }
   warm() {
     return (this.primed ??= this.prime());
   }
@@ -244,12 +254,9 @@ export class Direct {
       signal.addEventListener('abort', () => reject(Error('Stopped')), { once: true });
     });
     video.src = this.url = URL.createObjectURL(source);
-    const [tracks, initial] = await Promise.all([
-      this.tracks,
-      this.tracks.then((ts) => Promise.all(ts.map((t) => t.next()))),
-      open
-    ]);
+    const [tracks, initial] = await Promise.all([this.tracks, this.prefetch(), open]);
     if (signal.aborted) throw Error('Stopped');
+    this.initial = undefined;
     source.duration = this.stream.durationMs / 1000;
     const buffers = initial.map((part) => {
       if (part.done) throw Error('Missing media');

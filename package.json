@@ -1,13 +1,15 @@
 {
   "name": "blackpearl-tizen",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "BlackPearl for Samsung Tizen TVs",
   "scripts": {
+    "preview": "node tools/preview/build.mjs",
     "build": "tsc && vite build && node tools/bundle.mjs",
     "test": "npm run build && node --test test/installer.test.mjs test/subtitles.test.mjs test/catalog.test.mjs",
+    "test:preview": "npm run preview -- --name Test && node --test test/preview.test.mjs",
     "test:integration": "npm run build && dotnet build test/Host && node --test test/home.test.mjs test/updates.test.mjs test/stream.test.mjs",
     "package": "pwsh -NoProfile -File tools/package.ps1",
-    "format": "prettier --write src tools/*.mjs test/*.mjs vite.config.ts"
+    "format": "prettier --write src tools/*.mjs tools/preview test/*.mjs vite.config.ts"
   },
   "type": "module",
   "dependencies": {

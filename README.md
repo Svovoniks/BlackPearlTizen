@@ -2,7 +2,7 @@
 
 Browse a [BlackPearl](https://github.com/Svovoniks/BlackPearl) library on a Samsung TV and stream video from a Windows PC over your home network. Use the TV remote or control playback with [BlackPearl Mobile](https://github.com/Svovoniks/BlackPearlMobile) on Android. Playback continues if the phone disconnects.
 
-**Version 0.1.5** targets Tizen 6.0 or later on a local IPv4 network. Installation uses Samsung Developer Mode and your own TV signing profile. Playback has been tested in Chrome with a local PC host. Installation, playback and in-place updates on Samsung hardware still need verification.
+**Version 0.1.6** targets Tizen 6.0 or later on a local IPv4 network. Installation uses Samsung Developer Mode and your own TV signing profile. Playback has been tested in Chrome with a local PC host. Installation, playback and in-place updates on Samsung hardware still need verification.
 
 ## Install on your TV
 
@@ -93,6 +93,12 @@ Pair the updated phone app with this PC as usual. Under **Paired phones and TVs*
 - With a video playing on the phone, minimize its player, choose the TV and tap **Continue on TV**. The phone pauses and waits for playback confirmation. If the transfer fails, resume the paused phone video.
 - Choose **This phone** or the PC under **Play on** to switch back. TV power and system volume stay on the Samsung remote. While a TV is selected, use the in-app remote. Android notification and lock-screen controls for PC playback return after you switch back.
 
+## My Camera
+
+Choose **Settings → Folders → Add camera folder** on a PC running [BlackPearl 0.3.204](https://github.com/Svovoniks/BlackPearl/releases/tag/v0.3.204) or later. You can also mark an existing folder **My Camera**. Paired TVs on the home network can browse those folders. Open **My Camera** on the TV, then choose a folder to see photo and video thumbnails. Tap the arrows to move, hold **Right** to select, and hold **Left** to go back. These controls work throughout the gallery and its dropdowns even when the global shortcuts are off. Select a file to view it, or choose **Slideshow** to include all photos and videos in the open folder and its subfolders. At the top level it includes every camera folder. To combine albums, choose **Select folders** and check the folders you want. **Add this folder** includes the open folder. Choose **Done** to keep browsing and select more folders elsewhere. **Slideshow** combines the selected folders and all their subfolders. Overlapping selections include each file once. **Clear all** returns to the open folder.
+
+During playback, tap **Left** or **Right** for the previous or next file, **Down** to pause or resume, and **Up** to return to the gallery. These keys work even when the bar is hidden. Down on a single photo starts a slideshow from that photo. OK and Back also work. In **Slideshow settings**, hold Right to open a dropdown, choose with Up or Down and hold Right to save. Tap Left or Right to switch dropdowns. Hold Left to cancel. This TV remembers photo duration, fade, slide or cut transition, filename, modification time or shuffle order, repeat and video sound. The TV looks up to three items ahead, decoding photos and buffering one upcoming video. Automatic changes wait until the next slide is ready. Left and Right skip the transition. Slideshows hold the last frame of each video for two seconds before moving on. You can pause or skip during that time. Camera playback does not update watched status or Continue watching.
+
 ## Updates
 
 **Experimental and off by default.** The [Releases page](https://github.com/Svovoniks/BlackPearlTizen/releases) lists the changelog, publisher-signed metadata and checksums. The desktop client ignores pre-releases. A TV cannot install the public ZIP directly.
@@ -162,6 +168,16 @@ The packaged UI uses TypeScript, Preact and Vite, targeting Chromium 76. The PC 
 The TV checks Media Source Extensions support and uses [Mediabunny](https://github.com/Vanilagy/mediabunny) to repackage compatible MP4 or MKV tracks into fragmented MP4. The HTML video element still uses the TV's decoders. The PC uses FFprobe for track information. Supported SDR H.264 and HEVC video can keep the original compressed picture. Incompatible audio is converted to stereo AAC on the PC. Older hosts, unsupported video, burn-in subtitles, HDR tone mapping, lower quality requests and a failed direct decode use the existing FFmpeg and hls.js path up to 1080p. Hardware codec support varies by model.
 
 The TV saves progress every ten seconds and on pause and stop. See the [host protocol](https://github.com/Svovoniks/BlackPearl/blob/master/PHONE-REMOTE.md) for the PC side.
+
+### Interactive UI previews
+
+The default way to review TV interface changes is a full-screen, self-contained HTML preview. After `npm ci`, run `npm run preview -- --name Camera --screen "Camera roll"`. Omit `--screen` to start on Home. Use a fresh name for each review or omit `--name` for a timestamp.
+
+Open the printed HTML file locally. The second file, ending in `-inline.html`, fits an inline viewer. Both use the checked-out app at 1920 × 1080 and include a sample library, screen picker, remote and full-screen control. The preview simulates pairing, movies and TV episodes. The preview needs no TV, account, server or personal media. Review files stay under `artifacts` and outside the TV package.
+
+Use `npm run preview -- --name Camera-Video --screen Slideshow` to open on a paused flower time-lapse. Press **Down** to play or pause, **Left** or **Right** to step, and **Up** to return to the gallery. My Camera plays two silent videos embedded in the HTML. Each clip holds its last frame for two seconds before the next slide. The samples are [MDN’s flower time-lapse](https://developer.mozilla.org/shared-assets/videos/flower.webm) and [garden footage from Pexels via MDN](https://github.com/mdn/shared-assets/pull/59).
+
+Run `npm run test:preview` with Playwright Chromium installed, or set `CHROME_CHANNEL=chrome` to use installed Chrome. The walkthrough checks the remote, folder picker, settings, slideshow and navigation without network requests.
 
 ### Development
 
