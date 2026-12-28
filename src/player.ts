@@ -1,4 +1,6 @@
 import Hls, { LoadStats, type LoaderContext, type LoaderConfiguration, type LoaderCallbacks } from 'hls.js';
+import { Direct } from './direct';
+import { Preparation, capabilities, startTime } from './prepare';
 import type { Link, Message } from './link';
 
 export function playlist(stream: Message) {
@@ -18,7 +20,7 @@ export function playlist(stream: Message) {
 }
 
 // Synthetic URLs give hls.js a base for resolving pieces. No HTTP requests leave the TV.
-function loader(link: Link, stream: Message) {
+function loader(link: Link, stream: Message, prepared?: Preparation) {
   return class {
     context: LoaderContext | null = null;
     stats = new LoadStats();
@@ -38,7 +40,8 @@ function loader(link: Link, stream: Message) {
       try {
         const match = ctx.url.match(/\/(\d+)\.ts$/);
         const data = match
-          ? await link.media.get('stream/' + stream.streamId + '/' + match[1], this.cancel.signal)
+          ? await (prepared?.piece(+match[1]) ??
+              link.media.get('stream/' + stream.streamId + '/' + match[1], this.cancel.signal))
           : playlist(stream);
         if (this.stats.aborted) return;
         stats.loading.first = stats.loading.end = performance.now();
@@ -96,13 +99,18 @@ export function trackName(track: Message) {
   );
 }
 
+export const nextDelaySeconds = 15;
 export class Player {
   stream: Message | null = null;
   loading = false;
   countdown = 0;
   loop = 0;
+  autoplay = true;
   private generation = 0;
   private hls?: Hls;
+  private direct?: Direct;
+  private warm?: Preparation;
+  private claimed?: Preparation;
   private subtitles?: AbortController;
   private lastSave = 0;
   private nextTimer = 0;
@@ -133,14 +141,14 @@ export class Player {
       this.progress(true, true);
       if (this.loop === 2) {
         this.seek(0);
-        void this.video.play();
+        if (!this.loading) void this.video.play();
         return;
       }
-      if (!this.next) {
+      if (!this.next || (!this.autoplay && !this.loop)) {
         this.stop(false);
         return;
       }
-      this.countdown = 15;
+      this.countdown = nextDelaySeconds;
       this.changed();
       this.nextTimer = window.setInterval(() => {
         if (--this.countdown <= 0) {
@@ -150,6 +158,11 @@ export class Player {
         this.changed();
       }, 1000);
     };
+  }
+  prepare(item?: Message) {
+    if (!this.link.streamV1 || this.warm?.id === item?.id) return;
+    this.warm?.close();
+    this.warm = item?.playable && !this.active ? new Preparation(this.link, this.video, item.id) : undefined;
   }
   get active() {
     return !!this.stream || this.loading;
@@ -187,7 +200,7 @@ export class Player {
     return {
       title: s?.title || '',
       id: s?.id,
-      position: this.position,
+      position: s ? this.position : 0,
       duration: s?.durationMs || 0,
       playing: !this.paused,
       loading: this.loading,
@@ -224,6 +237,11 @@ export class Player {
     this.showing = [];
     this.failure?.(Error('Playback replaced'));
     this.failure = undefined;
+    this.video.onerror = null;
+    this.claimed?.close();
+    this.claimed = undefined;
+    this.direct?.close();
+    this.direct = undefined;
     this.hls?.destroy();
     this.hls = undefined;
     this.video.pause();
@@ -232,6 +250,7 @@ export class Player {
     this.stream = null;
   }
   stop(save = true) {
+    this.prepare();
     if (save) this.progress(false, true);
     this.generation++;
     this.detach();
@@ -239,21 +258,36 @@ export class Player {
     this.link.send({ type: 'stream-stop' });
     this.changed();
   }
-  async open(item: Message, from?: number, options: Message = {}, continuing = false, paused = false) {
+  async open(
+    item: Message,
+    from?: number,
+    options: Message = {},
+    continuing = false,
+    paused = false,
+    fallback = false
+  ): Promise<void> {
     if (!Hls.isSupported()) throw Error('This TV does not support the required H.264 media player.');
     if (!continuing) {
       this.audioHint = {};
       this.subtitleHint = {};
-      this.quality = '1080p';
+      this.quality = this.link.streamV1 ? 'auto' : '1080p';
     }
     const g = ++this.generation;
+    if (this.warm?.id !== item.id || fallback) this.prepare();
+    const prepared = this.warm;
+    this.warm = undefined;
+    const token = prepared?.take();
     this.progress(false, this.stream?.id !== item.id);
-    this.detach();
+    // A matching preparation already owns the paused element.
+    if (!prepared?.direct) this.detach();
+    this.claimed = prepared;
     this.loading = true;
     this.changed();
     try {
       const s = await this.link.ask('watch', {
         id: item.id,
+        ...(!fallback && capabilities(this.link)),
+        prepared: token,
         quality: this.quality,
         convertAnyway: true,
         network: 'home',
@@ -264,21 +298,28 @@ export class Player {
         ...options
       });
       if (g !== this.generation) throw Error('Playback replaced');
-      if (s.kind !== 'hls') throw Error(s.note || 'The PC needs FFmpeg to play this video on TV.');
+      if (s.kind !== 'hls' && (fallback || s.kind !== 'direct'))
+        throw Error(s.note || 'The PC needs FFmpeg to play this video on TV.');
       this.stream = s;
-      this.quality = s.quality;
+      if (options.quality) this.quality = options.quality;
+      const start = startTime(s, from);
+      if (s.streamId !== token || (prepared?.direct && prepared.direct.start !== start)) {
+        prepared?.close();
+        this.claimed = undefined;
+      }
+      this.changed();
       if (s.subtitleTrack != null) void this.textTrack(s.subtitleTrack);
-      const start = Math.max(0, Math.min(from ?? s.positionMs, s.durationMs - 500)) / 1000;
-      const hls = (this.hls = new Hls({
-        enableInterstitialPlayback: false,
-        loader: loader(this.link, s),
-        enableWorker: false,
-        startPosition: start,
-        backBufferLength: 12,
-        maxBufferLength: 14,
-        maxMaxBufferLength: 24,
-        maxBufferSize: 10 * 1024 * 1024
-      }));
+      const retry = () => {
+        const position = this.hasFrame ? this.position : start * 1000;
+        return this.open(
+          s,
+          position,
+          { audio: s.audioTrack, subtitle: s.subtitleTrack ?? -1 },
+          true,
+          this.hasFrame ? this.paused : paused,
+          true
+        );
+      };
       await new Promise<void>((resolve, reject) => {
         const cleanup = () => {
           clearTimeout(timer);
@@ -295,9 +336,31 @@ export class Player {
         };
         const timer = setTimeout(
           () => this.failure?.(Error('Video startup took too long. Check PC conversion.')),
-          50000
+          s.kind === 'direct' ? 8000 : 50000
         );
         this.video.addEventListener(paused ? 'canplay' : 'playing', first);
+        if (s.kind === 'direct') {
+          const direct = (this.direct = this.claimed?.direct ?? new Direct(this.link.media, this.video, s, start));
+          const failed = () => {
+            if (g !== this.generation) return;
+            if (this.failure) this.failure(Error('Direct playback failed'));
+            else if (this.hasFrame) void retry().catch((e) => this.notify(e.message));
+          };
+          this.video.onerror = failed;
+          void direct.play(paused).catch(failed);
+          return;
+        }
+        const hls = (this.hls = new Hls({
+          enableInterstitialPlayback: false,
+          loader: loader(this.link, s, this.claimed),
+          enableWorker: false,
+          startFragPrefetch: true,
+          startPosition: start,
+          backBufferLength: 12,
+          maxBufferLength: 14,
+          maxMaxBufferLength: 24,
+          maxBufferSize: 10 * 1024 * 1024
+        }));
         hls.on(Hls.Events.ERROR, (_, data) => {
           if (!data.fatal || g !== this.generation) return;
           const msg = 'Playback stopped · ' + data.details;
@@ -316,6 +379,9 @@ export class Player {
         });
         hls.attachMedia(this.video);
         hls.loadSource('https://media.invalid/' + s.streamId + '/index.m3u8');
+      }).catch((e) => {
+        if (g === this.generation && s.kind === 'direct') return retry();
+        throw e;
       });
       if (g === this.generation) {
         this.loading = false;
@@ -352,7 +418,26 @@ export class Player {
   seek(ms: number) {
     if (!this.stream || !Number.isFinite(ms) || this.loading) return;
     this.cancelNext();
-    this.video.currentTime = Math.max(0, Math.min(this.stream.durationMs - 100, ms)) / 1000;
+    const target = Math.max(0, Math.min(this.stream.durationMs - 100, ms)) / 1000;
+    if (this.direct) {
+      const ranges = this.video.buffered;
+      let buffered = false;
+      for (let i = 0; i < ranges.length; i++) {
+        if (ranges.start(i) <= target && target < ranges.end(i)) buffered = true;
+      }
+      if (!buffered) {
+        const s = this.stream;
+        void this.open(
+          s,
+          target * 1000,
+          { audio: s.audioTrack, subtitle: s.subtitleTrack ?? -1 },
+          true,
+          this.paused && !this.video.ended
+        ).catch((e) => this.notify(e.message));
+        return;
+      }
+    }
+    this.video.currentTime = target;
     this.changed();
   }
   async change(kind: string, id: number | string) {

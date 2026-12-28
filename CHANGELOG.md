@@ -1,5 +1,13 @@
 # BlackPearl for Samsung TV
 
+## 0.1.5
+
+- Resume your latest title from the Home banner. Switch categories from the sidebar, browse without page buttons, and see search results as you type.
+- Browse seasons and episodes below a full-screen title view. Watch status stays visible, and marking a title watched keeps you on that title. Mystery pick now has filters and a redraw button.
+- Choose a theme in Settings. Optional hold shortcuts for Back, Select and Jump to top start off. Hold Up until the bar fills to glide back through Home without reloading its artwork.
+- Seek with the remote or drag the timeline. Audio, subtitles and quality open beside the player controls. The next episode offer includes a countdown, Play now and Cancel.
+- With the new desktop update, opening a title prepares playback without changing your watch history. Supported MP4 and MKV files can play without re-encoding video. The PC can convert just the audio, and older hosts keep using the existing conversion path.
+
 ## 0.1.4
 
 - The TV now follows subtitle alignment tags such as `{\an8}` and hides formatting codes in SubRip text. A sign at the top and dialogue at the bottom can appear at the same time.

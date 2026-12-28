@@ -7,10 +7,12 @@ const xml = readFileSync('public/config.xml', 'utf8').replace(
   (_, prefix) => prefix + version
 );
 writeFileSync('dist/config.xml', xml);
-const notices = ['hls.js', 'preact', 'qrcode', 'dijkstrajs'].map((dep) => {
+const notices = ['hls.js', 'mediabunny', 'preact', 'qrcode', 'dijkstrajs'].map((dep) => {
   const dir = 'node_modules/' + dep + '/';
   const name = readdirSync(dir).find((file) => /^license(\.md|\.txt)?$/i.test(file));
-  return dep + '\n' + readFileSync(dir + name, 'utf8');
+  const source =
+    dep === 'mediabunny' ? ' (source https://registry.npmjs.org/mediabunny/-/mediabunny-1.66.8.tgz)' : '';
+  return dep + source + '\n' + readFileSync(dir + name, 'utf8');
 });
 writeFileSync('dist/NOTICE.txt', notices.join('\n\n'));
 mkdirSync('artifacts', { recursive: true });

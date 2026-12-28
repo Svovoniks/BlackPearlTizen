@@ -2,7 +2,7 @@
 
 Browse a [BlackPearl](https://github.com/Svovoniks/BlackPearl) library on a Samsung TV and stream video from a Windows PC over your home network. Use the TV remote or control playback with [BlackPearl Mobile](https://github.com/Svovoniks/BlackPearlMobile) on Android. Playback continues if the phone disconnects.
 
-**Version 0.1.4** targets Tizen 6.0 or later on a local IPv4 network. Installation uses Samsung Developer Mode and your own TV signing profile. Playback has been tested in Chrome with a local PC host. Installation, playback and in-place updates on Samsung hardware still need verification.
+**Version 0.1.5** targets Tizen 6.0 or later on a local IPv4 network. Installation uses Samsung Developer Mode and your own TV signing profile. Playback has been tested in Chrome with a local PC host. Installation, playback and in-place updates on Samsung hardware still need verification.
 
 ## Install on your TV
 
@@ -60,10 +60,29 @@ Allow the PC app through Windows Firewall on the private network. Open **Setting
 
 1. Open BlackPearl on the TV. Enter the **PC address and port** from the Samsung TV card. Give the display a recognizable name.
 2. Select **Show pairing code**. Enter the groups of hex characters on the PC and choose **Pair TV**, or use the phone instructions below. The one-use code expires after two minutes.
-3. Browse Home, Films, Shows, Anime, saved queues and Search. Use the arrows and OK to navigate. Back closes overlays, returns to the previous screen or leaves playback. The remote's supported media keys also work. Left and right skip ten seconds when controls are hidden.
+3. Tap the arrows to move, **OK** to select and **Back** to go back. Move left from the first tile of a row to open the sidebar. Press **Right** to enter a category or return to your place in the current one. More titles load as you scroll.
 4. The PC saves viewing progress. To allow manual watched marks and edits to Continue watching, enable the separate permission under the paired TV. Remove the TV from the PC's list to revoke its access.
 
-The app uses [Samsung WidgetData](https://developer.samsung.com/smarttv/develop/api-references/samsung-product-api-references/widgetdata-api.html) for its pairing credential. With that API unavailable, pairing lasts for the session. The TV needs WebRTC data channels, Web Crypto and Media Source Extensions with H.264/AAC playback. A firmware update by itself does not confirm all of these capabilities. The TV settings screen displays the browser version.
+On Home, Up and Down move one row at a time. Moving back to Continue watching reveals the full banner. Choose **Mystery pick** in the sidebar to redraw with watch history, type and length filters. Long night includes films over two hours and shows with at least six episodes when the PC supplies that information.
+
+On a film or show, press **Down** from the title controls to reach more films or the season selector. Press **Up** from the first row of films or the season selector to return. Episodes show their watch status separately from the selected title.
+
+**Search** updates while you type. Press **Down** to browse results and **Up** from the first row to edit your search.
+
+Under **Settings → Controls**, press **OK** to enable either shortcut. Both start off. If your remote only has arrows, you can use **OK** on the [phone remote](#use-the-phone-as-a-remote). The TV remembers your choices and the colors you choose under **Settings → Themes**.
+
+- **Back and Select** lets you hold **Left** to go back or **Right** to select. Release when prompted.
+- **Jump to top** lets you hold **Up** until the confirmation bar fills. Release early to move up one row instead.
+
+In **Settings → Change address**, choose **Back to Settings** to discard your edits and stay connected. **Reconnect** tries the new address. The TV keeps the previous address until the new connection succeeds.
+
+During playback, press **Up** to focus the timeline, even when the controls are hidden. Tap **Left** or **Right** for ten seconds, or hold to scan faster and release at the time you want. You can also drag the bar with a pointer. **Down** returns to the controls. With the controls hidden, Left and Right still skip ten seconds.
+
+When autoplay is on and another episode or queue item is available, **Up next** appears at the end. Choose **Play now**, **Cancel** to return to the library, or wait 15 seconds to continue automatically.
+
+Audio, subtitles and quality open above the player controls. Change autoplay and subtitle size under **Settings**. The size applies to text subtitles. Subtitles already embedded in video frames keep their original size.
+
+The app uses [Samsung WidgetData](https://developer.samsung.com/smarttv/develop/api-references/samsung-product-api-references/widgetdata-api.html) for its pairing credential. With that API unavailable, pairing lasts for the session. The TV needs WebRTC data channels, Web Crypto and Media Source Extensions with H.264/AAC playback. A firmware update by itself does not confirm all of these capabilities. **Settings → About this TV** displays the browser version.
 
 ### Use the phone as a remote
 
@@ -118,7 +137,7 @@ Remove the transferred copy from Downloads. Enrollment lives in `%LOCALAPPDATA%\
 
 ### Publish a version
 
-1. Increase the three-part version with `npm version patch --no-git-tag-version`. Add a matching section such as `## 0.1.4` to [CHANGELOG.md](CHANGELOG.md). Run the checks, review and push the change to main. This builds and tests with disposable certificates.
+1. Increase the three-part version with `npm version patch --no-git-tag-version`. Add a matching section such as `## 0.1.5` to [CHANGELOG.md](CHANGELOG.md). Run the checks, review and push the change to main. This builds and tests with disposable certificates.
 2. On **main**, select [Run workflow](https://github.com/Svovoniks/BlackPearlTizen/actions/workflows/tv.yml) and check **Publish a portable release and any configured private widget**. You can also use `gh workflow run tv.yml --ref main -f publish=true`. Only a manual release uses the protected signing environment. Neither the laptop nor a home PC needs to be online for signing.
 3. The workflow signs the portable release metadata. When a private profile is also configured it signs the widget with both Samsung certificates via [TizenSdb.Core](https://github.com/PatrickSt1991/tizen-sdb), checks the signatures and packaged files, then encrypts it with AES-256-GCM. A separate job creates a draft for the exact commit, checks GitHub's SHA-256 digests against all uploads, publishes it as the latest release and verifies it again. If a draft fails verification, inspect it before retrying. Never overwrite a published version.
 
@@ -138,7 +157,11 @@ Previously enrolled development PCs can continue using their local SDK tools wit
 
 ## How it works and how to check it
 
-The packaged UI uses TypeScript, Preact and Vite, targeting Chromium 76. The .NET host signs LAN signaling and uses the existing WebRTC control and media channels. The PC prepares H.264/AAC streams using FFmpeg. A custom hls.js loader reads pieces over the authenticated connection, up to 1080p. This first version does not promise direct 4K HDR or surround passthrough. Track availability depends on PC conversion. The TV saves progress every ten seconds and on pause and stop. See the [host protocol](https://github.com/Svovoniks/BlackPearl/blob/master/PHONE-REMOTE.md) for the PC side.
+The packaged UI uses TypeScript, Preact and Vite, targeting Chromium 76. The PC signs LAN signaling and uses the existing WebRTC control and media channels. With a PC advertising `tv-stream-v1`, opening a playable title prepares its first video data for up to 25 seconds. Leaving the details screen cancels preparation. Playback and watch history wait for Play.
+
+The TV checks Media Source Extensions support and uses [Mediabunny](https://github.com/Vanilagy/mediabunny) to repackage compatible MP4 or MKV tracks into fragmented MP4. The HTML video element still uses the TV's decoders. The PC uses FFprobe for track information. Supported SDR H.264 and HEVC video can keep the original compressed picture. Incompatible audio is converted to stereo AAC on the PC. Older hosts, unsupported video, burn-in subtitles, HDR tone mapping, lower quality requests and a failed direct decode use the existing FFmpeg and hls.js path up to 1080p. Hardware codec support varies by model.
+
+The TV saves progress every ten seconds and on pause and stop. See the [host protocol](https://github.com/Svovoniks/BlackPearl/blob/master/PHONE-REMOTE.md) for the PC side.
 
 ### Development
 
@@ -150,6 +173,6 @@ The optional end-to-end suite uses an external [desktop source checkout](https:/
 BLACKPEARL_DESKTOP_SOURCE=/path/to/BlackPearl npm run test:integration
 ```
 
-The integration tests use a generated 40-second clip, a disposable library and two browser contexts. They check pairing, permission denial, reconnect, search, series, queues, video conversion, subtitle placement, phone controls, continued playback, resume, revocation and private updates. SDK calls are simulated. Release validation uses temporary keys and deliberately invalid cases.
+The integration tests use generated clips, a disposable library and two browser contexts. They check pairing, permission denial, reconnect, search, series, queues, video conversion, subtitle placement, phone controls, continued playback, resume, revocation and private updates. The direct playback test exercises MP4 and MKV preparation, seeking, cancellation and decoder fallback in Chrome with a simulated transport. SDK calls are simulated. Release validation uses temporary keys and deliberately invalid cases.
 
 To exercise CI signing locally after building the TV app, use .NET 10 and OpenSSL. Run `dotnet restore tools/Signing --locked-mode`, `dotnet build tools/Signing -c Release --no-restore` and `node --test test/signing.test.mjs test/publish.test.mjs test/configure.test.mjs`. With the integration host built and `BLACKPEARL_DESKTOP_SOURCE` set, the tests exercise the desktop verifier for both formats. The encrypted format dates from 0.3.197 and portable verification requires 0.3.198 or later. The Windows workflow runs `test/enrollment.ps1` with the built-in PowerShell and an empty tool search path.

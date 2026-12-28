@@ -1,8 +1,12 @@
-// Geometry-based focus handles rails, grids and variable-width player controls.
+import { scrollForFocus } from './motion';
+
+// Use explicit row order for shelves and grids, geometry for variable-width controls.
 export function buttons() {
   const root = document.querySelector('[data-modal]') || document;
   return Array.from(
-    root.querySelectorAll<HTMLElement>('button:not([disabled]),input:not([disabled]),.detail p[tabindex]')
+    root.querySelectorAll<HTMLElement>(
+      'button:not([disabled]):not([data-jump]),input:not([disabled]),.detail p[tabindex],[role="slider"]'
+    )
   ).filter((el) => el.offsetWidth > 0 && (!el.matches('.detail p') || el.scrollHeight > el.clientHeight));
 }
 export function focus(id?: string) {
@@ -10,29 +14,180 @@ export function focus(id?: string) {
   const target =
     (id && all.find((el) => el.dataset.focus === id)) ||
     all.find((el) => el.hasAttribute('data-default')) ||
+    all.find((el) => !el.closest('nav')) ||
     all[0];
   if (target) select(target);
 }
-function select(target: HTMLElement) {
+// The chevron mirrors Down for pointer users without adding another D-pad stop.
+export function focusBelow() {
+  const below = document.querySelector('.chapters');
+  const target =
+    below?.querySelector<HTMLElement>('.seasons [aria-pressed="true"]') ||
+    below?.querySelector<HTMLElement>('.card, :scope > button');
+  if (target) select(target);
+}
+function jumpToTop() {
+  const main = document.activeElement?.closest<HTMLElement>('main.library');
+  if (!main || document.querySelector('[data-modal]')) return;
+  // Move the focus too, so the next Down continues from the top of this page.
+  const target = main.querySelector<HTMLElement>(
+    '.hero .actions button:enabled, input[name="query"], .grid .card, .columns button, .filters button'
+  );
+  if (!target) return;
   target.focus({ preventScroll: true });
+  scrollForFocus(main, 'scrollTop', 'jump', () => {
+    main.scrollTop = 0;
+  });
+}
+function select(target: HTMLElement) {
+  const main = target.closest<HTMLElement>('main.library');
+  const animate = !!main?.contains(document.activeElement);
+  target.focus({ preventScroll: true });
+  if (target.closest('nav')) return;
+  if (!main) return target.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+  const row = target.closest('.rail, .season-scroll');
+  const align = () => revealTarget(target, main);
+  scrollForFocus(main, 'scrollTop', animate, () => {
+    if (row) scrollForFocus(row, 'scrollLeft', animate, align);
+    else align();
+  });
+}
+function revealTarget(target: HTMLElement, main: HTMLElement) {
+  const firstRow =
+    target.parentElement?.matches('.grid') &&
+    target.offsetTop === (target.parentElement.firstElementChild as HTMLElement).offsetTop;
+  if (target.closest('.hero') || (firstRow && !main.classList.contains('detail'))) {
+    main.scrollTop = 0;
+    return;
+  }
+  const chapters = target.closest<HTMLElement>('.chapters');
+  if (chapters && (firstRow || target.closest('.seasons') || !chapters.querySelector('.card'))) {
+    // Reveal the heading as well as the focused control, even for a short season.
+    if (target.closest('.season-scroll')) target.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+    main.scrollTop = chapters.offsetTop;
+    return;
+  }
+  if (main.classList.contains('home')) {
+    const section = target.closest('section');
+    const row = target.closest('.rail');
+    if (row && section) {
+      const bounds = section.getBoundingClientRect();
+      // Keep a shelf heading and its posters together. Moving across it
+      // should never change the vertical position of the library.
+      if (bounds.top < 0 || bounds.bottom > main.clientHeight + 1)
+        main.scrollTop += bounds.top - (main.clientHeight - bounds.height) / 2;
+      const box = row.getBoundingClientRect(),
+        tile = target.getBoundingClientRect();
+      const pad = window.innerWidth * 0.004;
+      if (tile.left < box.left + pad) row.scrollLeft += tile.left - box.left - pad;
+      else if (tile.right > box.right - pad) row.scrollLeft += tile.right - box.right + pad;
+      return;
+    }
+  }
   target.scrollIntoView({ inline: 'nearest', block: 'nearest' });
 }
 export function move(key: string) {
   const current = document.activeElement as HTMLElement;
+  // Groups with a logical order take precedence over geometric distance.
+  // The middle of a wide episode card can be closer than the season tabs.
+  const parent = current.parentElement;
+  const horizontal = key === 'Left' || key === 'Right';
+  const sign = key === 'Right' || key === 'Down' ? 1 : -1;
+  const home = current.closest('main.home');
+  if (home && parent?.matches('.actions,.rail')) {
+    if (horizontal) {
+      const adjacent = sign > 0 ? current.nextElementSibling : current.previousElementSibling;
+      if (adjacent instanceof HTMLButtonElement) select(adjacent);
+      return;
+    }
+    const rows = Array.from(home.querySelectorAll('.hero .actions,.rail'));
+    const row = rows.indexOf(parent);
+    // Wheel scrolling can leave the focused hero outside the viewport.
+    if (row === 0 && key === 'Up') return select(current);
+    const destination = rows[row + sign];
+    if (!destination) return;
+    // One press moves one shelf, even if a sparse row sits between two long ones.
+    const cards = Array.from(destination.querySelectorAll('button'));
+    if (destination.matches('.actions')) return select(cards[0]);
+    const box = current.getBoundingClientRect(),
+      x = box.left + box.width / 2;
+    const distance = (e: HTMLElement) => {
+      const rect = e.getBoundingClientRect();
+      return Math.abs(rect.left + rect.width / 2 - x);
+    };
+    return select(cards.reduce((a, b) => (distance(a) <= distance(b) ? a : b)));
+  }
+  if (parent?.matches('.palettes')) {
+    if (key === 'Up') return focus(parent.dataset.from || 'size');
+    if (horizontal) {
+      const next = sign > 0 ? current.nextElementSibling : current.previousElementSibling;
+      if (next instanceof HTMLButtonElement) select(next);
+    }
+    return;
+  }
+  if (current.closest('.columns') && !horizontal) {
+    const choices = Array.from(current.closest('section')!.querySelectorAll('button'));
+    const next = choices[choices.indexOf(current as HTMLButtonElement) + sign];
+    if (next) return select(next);
+    if (sign > 0) {
+      const palettes = document.querySelector<HTMLElement>('.palettes')!;
+      palettes.dataset.from = current.dataset.focus;
+      select(palettes.querySelector<HTMLElement>('[aria-pressed="true"]')!);
+    }
+    return;
+  }
+  if (current.closest('.columns') && horizontal) {
+    const column = current.closest('section')!;
+    const next = sign > 0 ? column.nextElementSibling : column.previousElementSibling;
+    if (next) {
+      const i = Array.from(column.querySelectorAll('button')).indexOf(current as HTMLButtonElement);
+      const choices = next.querySelectorAll('button');
+      return select(choices[Math.min(i, choices.length - 1)]);
+    }
+    return;
+  }
+  if (key === 'Down' && current.closest('.detail .actions')) return focusBelow();
+  if (key === 'Up' && parent?.matches('.chapters') && !parent.querySelector('.card')) return focus('play');
+  if (parent?.matches('.season-scroll')) {
+    if (key === 'Up') return focus('play');
+    if (key === 'Down') {
+      const first = document.querySelector<HTMLElement>('.episodes .card, .chapters > button');
+      if (first) select(first);
+      return;
+    }
+  }
+  if (parent?.matches('.grid')) {
+    const columns = getComputedStyle(parent).gridTemplateColumns.split(' ').length;
+    const i = Number(current.dataset.slot),
+      n = parent.childElementCount;
+    if (horizontal) {
+      if ((sign === 1 && i % columns === columns - 1) || (sign === -1 && i % columns === 0)) return;
+      if (i + sign >= 0 && i + sign < n) return select(parent.children[i + sign] as HTMLElement);
+      return;
+    }
+    if (i + columns * sign >= 0) {
+      if (sign < 0 || Math.floor(i / columns) < Math.floor((n - 1) / columns))
+        return select(parent.children[Math.min(i + columns * sign, n - 1)] as HTMLElement);
+      if (!parent.nextElementSibling?.matches('button')) return;
+    } else if (parent.closest('.chapters')) {
+      const season = document.querySelector<HTMLElement>('.seasons [aria-pressed="true"]');
+      return season ? select(season) : focus('play');
+    } else if (document.querySelector('input[name="query"]')) return focus('query');
+  }
   const all = buttons();
   if (!all.includes(current)) return focus();
   const box = current.getBoundingClientRect();
-  const horizontal = key === 'Left' || key === 'Right';
-  const sign = key === 'Right' || key === 'Down' ? 1 : -1;
+
   let best: HTMLElement | undefined,
     score = Infinity;
   for (const el of all) {
-    if (el === current) continue;
+    if (el === current || el.closest('nav')) continue;
     const b = el.getBoundingClientRect();
     const dx = (b.left + b.right - box.left - box.right) / 2,
       dy = (b.top + b.bottom - box.top - box.bottom) / 2;
     const along = (horizontal ? dx : dy) * sign,
       across = Math.abs(horizontal ? dy : dx);
+    if (!horizontal && Math.abs(dy) < Math.min(b.height, box.height) * 0.48) continue;
     if (along < 4 || (horizontal && across > box.height * 0.65)) continue;
     const distance = along + 3 * across;
     if (distance < score) {
@@ -61,3 +216,52 @@ export const keyNames: Record<number, string> = {
   10232: 'Previous',
   10233: 'Next'
 };
+
+// Back and Select wait for release. Up can jump as soon as the hold completes.
+export function arrowShortcuts(send: (key: string) => void) {
+  const holdMs = 750,
+    hintMs = 220;
+  let held: { key: string; target: Element | null; start: number; timer: number } | undefined;
+  const hint = document.createElement('div');
+  hint.className = 'hold-help';
+  function cancel() {
+    if (!held) return;
+    clearTimeout(held.timer);
+    held.target?.classList.remove('holding');
+    hint.remove();
+    held = undefined;
+  }
+  function press(key: 'Left' | 'Right' | 'Up') {
+    if (held?.key === key) return;
+    cancel();
+    const target = document.activeElement;
+    held = {
+      key,
+      target,
+      start: performance.now(),
+      timer: window.setTimeout(() => {
+        if (document.activeElement !== target) return cancel();
+        target?.classList.add('holding');
+        const action = key === 'Up' ? 'jump to top' : key === 'Right' ? 'select' : 'go back';
+        hint.textContent = 'Hold to ' + action;
+        hint.style.setProperty('--fill-ms', holdMs - hintMs + 'ms');
+        document.body.appendChild(hint);
+        if (held)
+          held.timer = window.setTimeout(() => {
+            if (key === 'Up') return release(key, true);
+            hint.textContent = 'Release to ' + action;
+          }, holdMs - hintMs);
+      }, hintMs)
+    };
+  }
+  function release(key: string, completed = false) {
+    if (!held || held.key !== key) return;
+    const { target, start } = held;
+    cancel();
+    if (target !== document.activeElement || document.hidden) return;
+    if (!completed && performance.now() - start < holdMs) send(key);
+    else if (key === 'Up') jumpToTop();
+    else send(key === 'Right' ? 'OK' : 'Back');
+  }
+  return { press, release, cancel };
+}

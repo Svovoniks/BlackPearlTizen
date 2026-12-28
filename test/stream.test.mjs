@@ -1,0 +1,151 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { build } from 'esbuild';
+import { chromium } from 'playwright';
+
+// Exercise the packaged player's real demuxer, MSE buffers and decoder.
+// Only the control link and its byte transport are replaced here.
+test('TV preparation, promotion, resume, seek, cancellation and decoder fallback', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'tv-stream-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const run = (...args) => execFileSync('ffmpeg', ['-v', 'error', '-nostdin', ...args], { cwd: dir });
+  run(
+    '-f',
+    'lavfi',
+    '-i',
+    'testsrc2=size=320x180:r=24:d=30',
+    '-f',
+    'lavfi',
+    '-i',
+    'sine=d=30',
+    '-c:v',
+    'libx264',
+    '-g',
+    '48',
+    '-threads',
+    '2',
+    '-c:a',
+    'aac',
+    '-movflags',
+    'faststart',
+    'test.mp4'
+  );
+  run('-i', 'test.mp4', '-c', 'copy', 'test.mkv');
+  const clips = ['test.mp4', 'test.mkv'].map((name) => readFileSync(join(dir, name)));
+  const browser = await chromium.launch({ channel: 'chrome' });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  const { outputFiles } = await build({
+    entryPoints: ['src/player.ts'],
+    bundle: true,
+    write: false,
+    globalName: 'tv',
+    target: 'chrome76'
+  });
+  await page.addScriptTag({ content: outputFiles[0].text });
+  await page.exposeFunction('block', (id, index) =>
+    clips[id].subarray(index * 262144, (index + 1) * 262144).toString('base64')
+  );
+  await page.evaluate(
+    (lengths) => {
+      const video = document.body.appendChild(document.createElement('video'));
+      video.muted = video.hidden = true;
+      let number = 0;
+      const messages = (window.messages = []);
+      const files = new Map();
+      const link = (window.link = {
+        streamV1: true,
+        send(m) {
+          messages.push(m);
+        },
+        async ask(type, fields) {
+          messages.push({ type, ...fields });
+          if (!fields.directAvc) throw Error('HLS requested');
+          const streamId = fields.prepared || String(++number);
+          files.set(streamId, fields.id);
+          return {
+            kind: 'direct',
+            id: fields.id,
+            length: lengths[fields.id],
+            streamId,
+            durationMs: 30000,
+            positionMs: 5250,
+            audioTrack: 0,
+            quality: '480p'
+          };
+        },
+        media: {
+          async get(resource, signal) {
+            const [, token, name] = resource.split('/');
+            const data = await block(files.get(token), Number(name.slice(1)));
+            if (signal.aborted) throw Error('Cancelled');
+            return Uint8Array.from(atob(data), (c) => c.charCodeAt(0)).buffer;
+          }
+        }
+      });
+      window.player = new tv.Player(
+        video,
+        link,
+        () => {
+          video.hidden = !player.stream;
+        },
+        (message) => messages.push({ message })
+      );
+      window.item = { id: '0', playable: true };
+    },
+    clips.map((c) => c.length)
+  );
+  for (const id of ['0', '1']) {
+    await page.evaluate((id) => {
+      item.id = id;
+      messages.length = 0;
+      player.prepare(item);
+      player.prepare(item);
+    }, id);
+    await page.waitForFunction(() => {
+      const v = document.querySelector('video');
+      return v.readyState >= 3 && !v.seeking && v.currentTime >= 5.2;
+    });
+    const state = await page.evaluate(() => {
+      const v = document.querySelector('video');
+      return [player.active, v.paused, v.hidden, player.status().position, messages.map((m) => m.type)];
+    });
+    assert.deepEqual(state, [false, true, true, 0, ['prepare-stream']]);
+    await page.evaluate(() => player.open(item));
+    assert.equal(await page.evaluate(() => Boolean(messages.find((m) => m.type === 'watch').prepared)), true);
+    await page.waitForFunction(() => player.position > 5300 && !player.paused);
+    await page.evaluate(async () => {
+      await player.toggle();
+      player.seek(26800);
+    });
+    await page.waitForFunction(() => !player.loading && player.paused && player.position >= 26750);
+    await page.evaluate(() => player.stop());
+    assert.equal(await page.evaluate(() => document.querySelector('video').hasAttribute('src')), false);
+  }
+  await page.evaluate(() => {
+    messages.length = 0;
+    player.prepare(item);
+  });
+  await page.waitForFunction(() => !!document.querySelector('video').src);
+  await page.evaluate(() => player.prepare());
+  assert.deepEqual(await page.evaluate(() => messages.map((m) => m.type)), ['prepare-stream', 'discard-stream']);
+  // A capability claim alone cannot guarantee actual decoder support.
+  await page.evaluate(async () => {
+    messages.length = 0;
+    await player.open(item, 12000);
+    document.querySelector('video').dispatchEvent(new Event('error'));
+  });
+  await page.waitForFunction(() => messages.some((m) => m.message === 'HLS requested'));
+  const watches = await page.evaluate(() => messages.filter((m) => m.type === 'watch'));
+  assert.equal(watches.length, 2);
+  assert.equal(watches[0].directAvc, true);
+  assert.equal(watches[1].directAvc, undefined);
+  assert.equal(watches[1].audio, 0);
+  assert.deepEqual(errors, []);
+});

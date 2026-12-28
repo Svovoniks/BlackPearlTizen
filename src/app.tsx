@@ -1,10 +1,31 @@
 import { render } from 'preact';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import QRCode from 'qrcode';
 import { Link, type Message } from './link';
-import { Player, time, trackName } from './player';
+import { Player, nextDelaySeconds, time, trackName } from './player';
+import { Timeline } from './timeline';
 import { addressOf, manageScreenSaver, newCode, readPair, registerKeys, savePair, type Pair } from './platform';
-import { focus, move, keyNames } from './navigation';
+import { arrowShortcuts, focus, focusBelow, move, keyNames } from './navigation';
+import { Icon } from './icons';
+import { destination } from './motion';
+import {
+  append,
+  category,
+  deck,
+  drawPick,
+  duration,
+  episodeLabel,
+  fits,
+  formatMeta,
+  lengths,
+  more,
+  poolNames,
+  serial,
+  shelf,
+  types,
+  type Deck,
+  type Shelf
+} from './catalog';
 import './tv.css';
 
 const root = document.getElementById('app')!;
@@ -32,34 +53,63 @@ let retry = 0,
 let phase: 'setup' | 'waiting' | 'online' | 'unsupported' = 'setup';
 let sheet = '',
   controls = true,
+  fadingControls = false,
   busy = false,
   updateUntil = 0;
-let selected: Message | undefined,
-  loadId = 0;
-type Page = {
-  filters: Message;
+let loadId = 0,
+  view = 0;
+type Page = Shelf & {
   title: string;
-  items: Message[];
-  total: number;
-  pageSize: number;
+  detail?: Message;
+  hero?: Message;
+  seasons?: Message[];
+  refreshOnReturn?: boolean;
   focus?: string;
-  error?: string;
+  scroll?: number;
+  key: number;
+  deck: Deck;
 };
-const home = () =>
-  ({
-    filters: { home: true, seed: Math.floor(Math.random() * 100000) },
-    title: 'Home',
-    items: [],
-    total: 0,
-    pageSize: 40
-  }) as Page;
+const home = (): Page => ({
+  ...shelf({ home: true, seed: Math.floor(Math.random() * 100000) }),
+  title: 'Home',
+  deck: deck(),
+  key: ++view
+});
 let pages: Page[] = [home()];
 const page = () => pages[pages.length - 1];
-const nav = ['Home', 'Films', 'Shows', 'Anime', 'Queues', 'Search', 'Settings'];
-const remember = () => {
-  const key = (document.activeElement as HTMLElement)?.dataset.focus;
-  if (key) page().focus = key;
-};
+const nav = ['Home', 'Films', 'Shows', 'Anime', 'Queues', 'Mystery pick', 'Search', 'Settings'];
+const onRail = () => !!document.activeElement?.closest('nav');
+function openRail() {
+  remember();
+  focus('nav-' + tab);
+}
+const themes = ['Amber', 'Lagoon', 'Iris', 'Rose', 'Glacier'];
+let theme = themes[0];
+let subtitleSize = 1,
+  autoplay = true,
+  holdActions = false,
+  holdTop = false;
+try {
+  const prefs = JSON.parse(localStorage.getItem('tv-preferences') || '{}');
+  if (themes.includes(prefs.theme)) theme = prefs.theme;
+  autoplay = prefs.autoplay !== false;
+  holdActions = prefs.holdActions === true;
+  holdTop = prefs.holdTop === true;
+  if ([0, 1, 2].includes(prefs.subtitleSize)) subtitleSize = prefs.subtitleSize;
+} catch {}
+document.documentElement.dataset.theme = theme;
+function preferences() {
+  if (player) player.autoplay = autoplay;
+  try {
+    localStorage.setItem(
+      'tv-preferences',
+      JSON.stringify({ autoplay, subtitleSize, theme, holdActions, holdTop })
+    );
+  } catch {
+    toast('Preferences last until you close the app.');
+  }
+  draw();
+}
 const err = (e: unknown) => (e as Error).message || 'Try again.';
 function toast(text: string) {
   notice = text;
@@ -74,26 +124,27 @@ function run(task: Promise<unknown>) {
   void task.catch((e) => toast(err(e)));
 }
 function draw(id?: string) {
-  video.hidden = !player?.active;
+  player?.prepare(phase === 'online' && !player.active && page().detail ? page().hero : undefined);
+  video.hidden = !player?.stream;
   render(<App />, root);
-  if (id || document.activeElement === document.body) focus(id);
+  if (id || (!busy && document.activeElement === document.body)) focus(id);
 }
 function reset() {
   clearTimeout(retry);
   clearTimeout(expires);
   loadId++;
   updateUntil = 0;
+  phase = 'setup';
   player?.stop(false);
   player = undefined;
   link?.close();
   link = undefined;
-  selected = undefined;
+
   sheet = '';
   busy = false;
   qr = '';
   code = '';
   status = '';
-  phase = 'setup';
   pages = [home()];
   tab = 'Home';
 }
@@ -101,7 +152,6 @@ function start() {
   try {
     address = addressOf(address);
     name = name.trim().slice(0, 40) || 'Samsung TV';
-    if (pair) pair = { ...pair, address };
     phase = 'waiting';
     status = pair ? 'Connecting to your PC…' : 'Waiting for approval…';
     if (!pair) {
@@ -141,7 +191,10 @@ function connect() {
         if (link !== attempt) return;
         if (m.type === 'connected') {
           clearTimeout(expires);
-          if (!pair) pair = { address, name, secret: m.secret, phoneId: m.phoneId, pcId: m.pcId };
+          // Keep the last working address until the replacement PC connection succeeds.
+          pair = pair
+            ? { ...pair, address }
+            : { address, name, secret: m.secret, phoneId: m.phoneId, pcId: m.pcId };
           pc = m.pc;
           status = '';
           phase = 'online';
@@ -153,6 +206,7 @@ function connect() {
             if (!ok) toast('Secure storage unavailable. Pairing lasts until the app closes.');
           });
           player = new Player(video, attempt, changed, toast);
+          player.autoplay = autoplay;
           report();
           load();
         } else if (m.type === 'tv-command') void command(m);
@@ -167,11 +221,11 @@ function connect() {
       },
       (reason) => {
         if (link !== attempt) return;
+        phase = 'waiting';
         player?.stop(false);
         player = undefined;
-        selected = undefined;
+
         sheet = '';
-        phase = 'waiting';
         loadId++;
         if (pair || !reason.startsWith('No reply')) status = reason;
         draw();
@@ -189,14 +243,23 @@ function connect() {
 let wasActive = false;
 function changed() {
   const active = !!player?.active;
+  if (player?.loading || !active) priorControl = null;
   if (active !== wasActive) {
     wasActive = active;
     sheet = '';
-    selected = undefined;
+
     if (active) reveal();
-    else if (phase === 'online') load();
+    else if (phase === 'online') {
+      if (page().detail) pages.pop();
+      void load();
+    }
   }
-  if (player?.countdown) controls = true;
+  if (player?.countdown && !document.querySelector('.up-next')) {
+    controls = true;
+    fadingControls = false;
+    sheet = '';
+    return draw('play-next');
+  }
   draw();
 }
 function idle() {
@@ -205,7 +268,7 @@ function idle() {
     phase === 'online' &&
     !busy &&
     !sheet &&
-    !selected &&
+    !page().detail &&
     !player?.active &&
     Date.now() - lastInput > 90000 &&
     Date.now() > updateUntil
@@ -285,75 +348,272 @@ async function command(m: Message) {
 }
 
 function navigate(title: string, query = '') {
-  selected = undefined;
   sheet = '';
   tab = title;
   const p = home();
   p.title = title;
-  if (title !== 'Home') p.filters = title === 'Search' ? { query } : { category: nav.indexOf(title) };
+  if (title !== 'Home' && title !== 'Mystery pick')
+    p.filters = title === 'Search' ? { query } : { category: nav.indexOf(title) };
   pages = [p];
-  load();
+  void load();
 }
-function push(title: string, filters: Message) {
-  remember();
-  pages.push({ title, filters, items: [], total: 0, pageSize: 40 });
-  load();
+function push(title: string, filters: Message, detail?: Message) {
+  if (page().detail && detail) pages.pop();
+  else remember();
+  pages.push({ ...shelf(filters), title, detail, hero: detail, deck: deck(), key: ++view });
+  void load();
 }
-async function load() {
-  const id = ++loadId,
-    p = page();
-  p.error = '';
-  if (tab === 'Settings' || (tab === 'Search' && !p.filters.query && pages.length === 1)) {
-    busy = false;
-    draw(tab === 'Search' ? 'query' : 'address');
+function remember() {
+  const el = document.activeElement as HTMLElement;
+  if (el?.dataset.focus && !el.closest('nav,[data-modal],.dock')) page().focus = el.dataset.focus;
+  const main = document.querySelector('main.library');
+  if (main) page().scroll = destination(main);
+}
+function restore() {
+  draw(page().focus || (page().detail ? 'play' : tab === 'Mystery pick' ? 'draw' : 'first'));
+  const main = document.querySelector('main.library');
+  if (main && page().scroll != null && !document.activeElement?.closest('.hero')) main.scrollTop = page().scroll!;
+}
+function choose(e: Message) {
+  if (e.level === 'queue') return push(e.title, { queue: e.id });
+  if (e.placeholder || (!e.playable && !serial(e))) return toast('This video is unavailable on the PC.');
+  if (page().detail && page().filters.parentId && e.level === 'episode') {
+    page().hero =
+      e.id === page().detail?.id
+        ? { ...e, homeSection: page().detail?.homeSection, queue: page().detail?.queue }
+        : e;
+    page().focus = 'play';
+    draw('play');
     return;
   }
-  busy = true;
-  draw();
-  try {
-    const queues = tab === 'Queues' && pages.length === 1;
-    const m = await link!.ask(queues ? 'queues' : 'browse', p.filters);
+  if (page().filters.queue && e.index != null) e = { ...e, queue: { id: page().filters.queue, index: e.index } };
+  push(e.title, serial(e) ? { parentId: e.id } : { category: category(e) }, e);
+}
+function assignEpisode(p: Page) {
+  const wanted = p.hero?.playable && p.hero.season === p.filters.season ? p.hero : undefined;
+  p.hero =
+    p.items.find((x) => x.id === wanted?.id) ||
+    wanted ||
+    p.items.find((x) => x.playable && !x.watched) ||
+    p.items.find((x) => x.playable) ||
+    p.detail;
+  if (p.hero && p.hero.id === p.detail?.id)
+    p.hero = { ...p.hero, homeSection: p.detail?.homeSection, queue: p.detail?.queue };
+}
+async function seasons(p: Page, id: number, owner: Link) {
+  const list = shelf({ parentId: p.filters.parentId });
+  do {
+    await append(owner, list);
     if (loadId !== id) return;
-    p.items = queues
-      ? m.queues.map((q: Message) => ({ ...q, title: q.name, level: 'queue', caption: q.count + ' videos' }))
-      : m.entries;
-    p.total = m.total ?? p.items.length;
-    p.pageSize = m.pageSize || 40;
+  } while (more(list));
+  p.title = list.location || p.title;
+  if (list.items[0]?.level === 'episode') {
+    Object.assign(p, list);
+    assignEpisode(p);
+    return;
+  }
+  p.seasons = list.items;
+  const active =
+    p.seasons.find((e) => e.season === (p.filters.season ?? p.detail?.season)) ||
+    p.seasons.find((e) => !e.watched) ||
+    p.seasons[0];
+  if (!active) {
+    p.next = 1;
+    return;
+  }
+  p.filters.season = active.season;
+  await append(owner, p);
+  if (loadId !== id) return;
+  assignEpisode(p);
+}
+async function switchSeason(item: Message) {
+  const p = page();
+  if (!p.seasons || busy) return;
+  if (p.filters.season === item.season && !p.error)
+    return focus(p.items.length ? 'episode0' : 'season' + item.season);
+  const id = ++loadId;
+  p.filters.season = item.season;
+  p.hero = { ...p.detail, playable: false, positionMs: 0, homeSection: undefined };
+  p.items = [];
+  p.total = 0;
+  p.next = 0;
+  p.fetching = false;
+  busy = true;
+  draw('season' + item.season);
+  const list = shelf({ ...p.filters });
+  try {
+    await append(link!, list);
+    if (id !== loadId) return;
+    Object.assign(p, list);
+    assignEpisode(p);
   } catch (e) {
     if (id === loadId) p.error = err(e);
   }
   if (id === loadId) {
     busy = false;
-    draw(p.focus || 'first');
+    draw(p.items.length && document.activeElement?.closest('.seasons') ? 'episode0' : undefined);
   }
 }
-function choose(e: Message) {
-  remember();
-  if (e.level === 'queue') return push(e.title, { queue: e.id });
-  if (e.playable) {
-    selected = e;
-    draw('play');
+let searchTimer = 0;
+function searchAsYouType(value: string) {
+  const p = page(),
+    query = value.trim();
+  if (tab !== 'Search' || pages.length !== 1 || query === p.filters.query) return;
+  // Invalidate in-flight pages on the keystroke, before the next request starts.
+  const id = ++loadId;
+  clearTimeout(searchTimer);
+  Object.assign(p, shelf({ query }), { focus: 'query', scroll: 0, error: '', fetching: false });
+  busy = !!query;
+  draw();
+  if (query)
+    searchTimer = window.setTimeout(() => {
+      if (id === loadId && page() === p && phase === 'online' && !player?.active) void load(true);
+    }, 180);
+}
+async function load(liveSearch = false) {
+  const id = ++loadId,
+    p = page(),
+    owner = link!;
+  p.error = '';
+  if (tab === 'Settings' || (tab === 'Search' && !p.filters.query && pages.length === 1)) {
+    busy = false;
+    draw(tab === 'Search' ? 'query' : 'autoplay');
     return;
   }
-  if (e.level === 'series') return push(e.title, { parentId: e.id });
-  if (e.level === 'season') return push(e.title, { parentId: page().filters.parentId ?? e.id, season: e.season });
-  toast('This video is unavailable on the PC.');
+  if (!liveSearch && onRail()) (document.activeElement as HTMLElement).blur();
+  busy = true;
+  const targetCount = p.items.length;
+  const previous = p.deck;
+  p.deck = { ...previous, waiting: false };
+  // A separate buffer keeps late appends from a prior visit out of this view.
+  const fresh: Page = { ...p, ...shelf({ ...p.filters }), fetching: false };
+  draw();
+  try {
+    if (tab === 'Queues' && pages.length === 1) {
+      const m = await owner.ask('queues', {});
+      fresh.items = m.queues.map((q: Message) => ({
+        ...q,
+        title: q.name,
+        level: 'queue',
+        caption: q.count + ' videos'
+      }));
+      fresh.total = fresh.items.length;
+      fresh.next = 1;
+    } else if (p.filters.parentId) await seasons(fresh, id, owner);
+    else {
+      do {
+        await append(owner, fresh);
+        if (id !== loadId) return;
+      } while (more(fresh) && (fresh.filters.home || fresh.items.length < targetCount));
+      if (p.filters.home) {
+        fresh.deck.pick =
+          fresh.items.find((x) => x.id === previous.pick?.id && fits(x, fresh.deck)) ||
+          previous.pick ||
+          fresh.items.find((x) => x.homeSection === 'mystery') ||
+          fresh.items[0];
+      }
+    }
+    if (id !== loadId) return;
+    Object.assign(p, fresh, { refreshOnReturn: false });
+  } catch (e) {
+    if (id === loadId) p.error = err(e);
+  }
+  if (id !== loadId) return;
+  busy = false;
+  if (!liveSearch && !player?.active && !sheet && !onRail()) restore();
+  else draw();
 }
-async function mark(e: Message, hide = false) {
+async function extend(p: Page) {
+  if (page() !== p || busy || p.fetching || !more(p) || player?.active) return;
+  const id = loadId;
+  const buffer = shelf(p.filters);
+  buffer.next = p.next;
+  buffer.total = p.total;
+  p.fetching = true;
+  try {
+    await append(link!, buffer);
+    if (id !== loadId) return;
+    p.items.push(...buffer.items);
+    p.next = buffer.next;
+    p.total = buffer.items.length ? buffer.total : p.items.length;
+    p.error = '';
+  } catch (e) {
+    if (id === loadId) p.error = err(e);
+  } finally {
+    p.fetching = false;
+  }
+  if (id === loadId) draw();
+}
+async function reshuffle(field?: 'pool' | 'kind' | 'length') {
+  const p = page(),
+    d = { ...p.deck, waiting: true, message: '' };
+  if (field) d[field] = (d[field] + 1) % { pool: poolNames, kind: types, length: lengths }[field].length;
+  p.deck = d;
+  const id = loadId;
+  const current = () => p === page() && p.deck === d && id === loadId;
+  draw();
+  try {
+    const pick = await drawPick(link!, d, p.items, current);
+    if (!current()) return;
+    if (!pick) d.message = 'Try a different type or length.';
+    else if (pick.id === d.pick?.id) d.message = 'Only one match for these filters.';
+    d.pick = pick;
+  } catch (e) {
+    d.message = err(e);
+  } finally {
+    d.waiting = false;
+    if (current()) draw();
+  }
+}
+const pendingMarks = new Set<string>();
+async function mark(e: Message) {
+  if (pendingMarks.has(e.id)) return;
+  const p = page(),
+    owner = link!,
+    parents = pages.slice(0, -1);
+  const watched = !e.watched;
   const level = e.homeSection === 'continue' && e.level !== 'movie' ? 'episode' : e.level;
-  await link!.ask(
-    hide ? 'hide-continue' : 'mark-watched',
-    hide ? { id: e.id, hidden: true } : { id: e.id, level, season: e.season, watched: !e.watched }
-  );
-  selected = undefined;
-  load();
+  pendingMarks.add(e.id);
+  try {
+    await owner.ask('mark-watched', { id: e.id, level, season: e.season, watched });
+  } finally {
+    pendingMarks.delete(e.id);
+  }
+  if (link !== owner) return;
+  // Home, filtered shelves and series totals can change on the PC. Refresh
+  // them when revisited, without reselecting a different episode here.
+  for (const parent of parents) {
+    parent.refreshOnReturn = true;
+    if (parent.deck.pick?.id === e.id) parent.deck = deck();
+  }
+  if (page() !== p) {
+    if (parents.includes(page()) && !player?.active) void load();
+    return;
+  }
+  // A series card can share an ID with its first episode. Only change files.
+  for (const item of [p.hero, p.detail, ...p.items]) {
+    if (item?.playable && item.id === e.id) {
+      item.watched = watched;
+      item.positionMs = 0;
+      if (item.homeSection === 'continue') item.homeSection = undefined;
+    }
+  }
+  const active = (document.activeElement as HTMLElement)?.dataset.focus;
+  const onAction = active === 'watch' || active === 'restart' || active === 'hide';
+  draw(onAction && p.hero?.id === e.id ? 'watch' : undefined);
+}
+async function hideContinue(e: Message) {
+  const p = page();
+  await link!.ask('hide-continue', { id: e.id, hidden: true });
+  if (p !== page()) return;
+  if (p.detail) pages.pop();
+  if (page().deck.pick?.id === e.id) page().deck = deck();
+  void load();
 }
 async function play(e: Message, position?: number) {
   if (!player) throw Error('No connection to the library.');
-  const queue =
-    e.queue ||
-    (page().filters.queue && e.index != null ? { id: page().filters.queue, index: e.index } : undefined);
-  await player.open({ ...e, queue }, position);
+  remember();
+  await player.open(e, position ?? e.positionMs);
 }
 // Autoplay, Next and changing streams can start long after the input timer expired.
 // Give visible controls a fresh timeout without showing them on every rebuffer.
@@ -362,28 +622,45 @@ video.addEventListener('playing', () => {
 });
 function reveal() {
   controls = true;
+  fadingControls = false;
   clearTimeout(hideTimer);
+  const canHide = () =>
+    player?.active &&
+    !player.paused &&
+    !sheet &&
+    !player.countdown &&
+    !document.querySelector('.timeline.dragging');
+  // Use the last 160 ms of the existing timeout for the exit. Any input
+  // cancels it, including input that arrives during the fade.
   hideTimer = window.setTimeout(() => {
-    if (player?.active && !player.paused && !sheet && !player.countdown) {
-      controls = false;
+    if (!canHide()) return;
+    fadingControls = true;
+    draw();
+    hideTimer = window.setTimeout(() => {
+      fadingControls = false;
+      if (canHide()) controls = false;
       draw();
-    }
-  }, 4800);
+    }, 160);
+  }, 4640);
   draw();
+}
+let priorControl: HTMLElement | null = null;
+function leaveTimeline() {
+  if (priorControl?.isConnected && !priorControl.matches(':disabled')) priorControl.focus();
+  else focus('toggle');
+  reveal();
 }
 function back() {
   if (sheet) {
+    const prior = sheet;
     sheet = '';
-    draw('toggle');
+    draw(prior);
+    if (player?.active) reveal();
     return;
   }
   if (player?.active) {
+    if (document.activeElement?.matches('.timeline')) return leaveTimeline();
     player.stop();
-    return;
-  }
-  if (selected) {
-    selected = undefined;
-    draw(page().focus);
     return;
   }
   if (phase === 'waiting') {
@@ -391,14 +668,27 @@ function back() {
     draw('address');
     return;
   }
-  if (pages.length > 1) {
-    pages.pop();
-    load();
+  if (phase === 'setup' && pair) {
+    address = pair.address;
+    start();
     return;
   }
-  if (phase === 'online' && tab !== 'Home') {
-    navigate('Home');
-    return;
+  if (phase === 'online') {
+    if (onRail()) {
+      if (tab === 'Home' && pages.length === 1 && window.tizen)
+        window.tizen.application.getCurrentApplication().exit();
+      else focus(page().focus || 'first');
+      return;
+    }
+    if (pages.length > 1) {
+      pages.pop();
+      loadId++;
+      busy = false;
+      if (page().refreshOnReturn) void load();
+      else restore();
+      return;
+    }
+    return openRail();
   }
   window.tizen?.application.getCurrentApplication().exit();
 }
@@ -407,6 +697,31 @@ function input(key: string) {
   lastInput = Date.now();
   if (key === 'Back') return back();
   const description = document.activeElement as HTMLElement;
+  if (sheet === 'address') {
+    if (key === 'Down' && description instanceof HTMLInputElement) return focus('address-back');
+    if (key === 'Up') return focus('pc-draft');
+  }
+  if (onRail()) {
+    if (key === 'Right') {
+      const section = description.dataset.section!;
+      if (section !== tab) return navigate(section);
+      return focus(page().focus || 'first');
+    }
+    if (key === 'Left') return;
+    if (key === 'Down' || key === 'Up') {
+      const i = nav.indexOf(description.dataset.section!) + (key === 'Down' ? 1 : -1);
+      if (nav[i]) focus('nav-' + nav[i]);
+      return;
+    }
+  }
+  if (description?.matches('input[name="query"]')) {
+    if (key === 'Up') return openRail();
+    if (key === 'Down') return focus(page().items.length ? 'first' : 'submit-query');
+  }
+  if (description?.dataset.focus === 'submit-query') {
+    if (key === 'Up' || key === 'Left') return focus('query');
+    if (key === 'Down' && page().items.length) return focus('first');
+  }
   if (description?.matches('.detail p') && (key === 'Up' || key === 'Down')) {
     const step = key === 'Up' ? -1 : 1;
     const before = description.scrollTop;
@@ -422,6 +737,25 @@ function input(key: string) {
       return;
     }
     if (p.loading) return;
+    if (!sheet) {
+      if (description.matches('.timeline')) {
+        if (key === 'Down' || key === 'OK') return leaveTimeline();
+        if (key === 'Up') {
+          if (p.countdown) focus('play-next');
+          return;
+        }
+        // Phone remote key commands arrive as a single tap.
+        if (key === 'Left' || key === 'Right') return p.seek(p.position + (key === 'Left' ? -10000 : 10000));
+      }
+      if (key === 'Up' && (!visible || description.closest('.transport'))) {
+        priorControl = visible ? description : null;
+        return focus('timeline');
+      }
+      if (description.closest('.up-next') && key === 'Down') {
+        priorControl = null;
+        return focus('timeline');
+      }
+    }
     if (key === 'Play' || key === 'Pause' || key === 'Toggle') {
       if (key === 'Toggle' || p.paused === (key === 'Play')) run(p.toggle());
       return;
@@ -440,8 +774,32 @@ function input(key: string) {
     }
   }
   if (key === 'OK') (document.activeElement as HTMLElement)?.click();
-  else if (['Left', 'Right', 'Up', 'Down'].includes(key)) move(key);
+  else if (['Left', 'Right', 'Up', 'Down'].includes(key)) {
+    const grid = description.closest('.grid');
+    if (
+      key === 'Down' &&
+      grid &&
+      grid.lastElementChild &&
+      grid.lastElementChild.getBoundingClientRect().top - description.getBoundingClientRect().top <
+        window.innerHeight &&
+      !page().error
+    )
+      void extend(page());
+    move(key);
+    if (
+      key === 'Left' &&
+      description === document.activeElement &&
+      phase === 'online' &&
+      !p?.active &&
+      !sheet &&
+      !onRail()
+    )
+      openRail();
+  }
 }
+const arrows = arrowShortcuts(input);
+window.addEventListener('blur', arrows.cancel);
+document.addEventListener('keyup', (e) => arrows.release(keyNames[e.keyCode]));
 document.addEventListener('keydown', (e) => {
   const key = keyNames[e.keyCode];
   if (!key) return;
@@ -452,6 +810,7 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault();
     if (e.repeat || Date.now() < updateUntil) return;
     lastInput = Date.now();
+    if (sheet === 'address' && key === 'Cancel') return back();
     const submit = e.target.form?.querySelector<HTMLButtonElement>('button[type="submit"]');
     if (key === 'Done' && e.target.name === 'query') submit?.click();
     else if (key === 'Done' && e.target.dataset.focus === 'address' && !pair) focus('tv-name');
@@ -460,7 +819,24 @@ document.addEventListener('keydown', (e) => {
   }
   if (e.target instanceof HTMLInputElement && ['OK', 'Left', 'Right'].includes(key)) return;
   e.preventDefault();
-  if (!e.repeat || ['Up', 'Down', 'Left', 'Right', 'Rewind', 'Forward'].includes(key)) input(key);
+  const horizontal = key === 'Left' || key === 'Right';
+  const upInLibrary = key === 'Up' && holdTop && !sheet && document.activeElement?.closest('main.library');
+  // A jump can land on the Search input while the remote is still repeating Up.
+  if (upInLibrary && e.repeat) return;
+  if ((horizontal && holdActions) || (upInLibrary && !(e.target instanceof HTMLInputElement))) {
+    if (!e.repeat && Date.now() >= updateUntil) {
+      lastInput = Date.now();
+      arrows.press(key);
+    }
+    return;
+  }
+  arrows.cancel();
+  if (
+    !e.repeat ||
+    (horizontal && !document.activeElement?.closest('.settings')) ||
+    ['Up', 'Down', 'Rewind', 'Forward'].includes(key)
+  )
+    input(key);
 });
 document.addEventListener('pointerdown', () => {
   lastInput = Date.now();
@@ -468,56 +844,90 @@ document.addEventListener('pointerdown', () => {
 });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
+    arrows.cancel();
     player?.progress();
     reset();
     draw();
-  } else if (pair) start();
-  else draw();
+  } else if (pair) {
+    address = pair.address;
+    start();
+  } else draw();
 });
 window.addEventListener('pagehide', () => player?.progress());
 
-function Poster({ item }: { item: Message }) {
+function Poster({ item, wide = false }: { item: Message; wide?: boolean }) {
   const [url, set] = useState('');
   const frame = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     set('');
     const owner = link;
     if (!item.artwork || !owner) return;
-    const cancel = new AbortController();
-    let src = '',
+    const main = frame.current?.closest('main');
+    // The PC caps the Home shelves. Keep artwork we have visited until we
+    // leave Home, so a jump back doesn't fetch and decode each row again.
+    const keep = main?.classList.contains('home');
+    let pending: AbortController | undefined,
+      src = '',
       observer: IntersectionObserver | undefined;
+    const release = () => {
+      pending?.abort();
+      pending = undefined;
+      if (src) URL.revokeObjectURL(src);
+      src = '';
+    };
     const loadImage = () => {
-      observer?.disconnect();
+      if (pending) return;
+      const request = (pending = new AbortController());
       owner.media
-        .get('art/' + item.artwork + '/360', cancel.signal)
+        .get('art/' + item.artwork + (wide ? '/1120' : '/360'), request.signal)
         .then((data) => {
-          if (!cancel.signal.aborted) {
-            src = URL.createObjectURL(new Blob([data], { type: 'image/jpeg' }));
-            set(src);
-          }
+          if (request.signal.aborted) return;
+          src = URL.createObjectURL(new Blob([data], { type: 'image/jpeg' }));
+          if (keep) observer?.disconnect();
+          set(src);
         })
-        .catch(() => {});
+        .catch(() => {
+          if (pending === request) pending = undefined;
+        });
     };
     if (window.IntersectionObserver && frame.current) {
+      // Keep poster memory bounded while scrolling a large catalog.
       observer = new IntersectionObserver(
         (entries) => {
-          if (entries.some((entry) => entry.isIntersecting)) loadImage();
+          if (entries[entries.length - 1].isIntersecting) loadImage();
+          else if (pending && !keep) {
+            release();
+            set('');
+          }
         },
-        { rootMargin: '35%' }
+        { root: main, rootMargin: '65% 0px' }
       );
       observer.observe(frame.current);
     } else loadImage();
     return () => {
       observer?.disconnect();
-      cancel.abort();
-      if (src) URL.revokeObjectURL(src);
+      release();
     };
-  }, [item.artwork, link]);
+  }, [item.artwork, link, wide]);
   return (
-    <span ref={frame} class="art">
-      {url ? <img src={url} alt="" /> : <b>{item.title.slice(0, 1)}</b>}
-      {item.watched && <i>✓</i>}
-      {item.positionMs > 0 && <small>{time(item.positionMs)}</small>}
+    <span ref={frame} class="art" style={wide && url ? { '--poster': 'url(' + url + ')' } : undefined}>
+      {url ? (
+        <img
+          src={url}
+          alt=""
+          onLoad={(ev) => {
+            const img = ev.currentTarget;
+            const landscape = img.naturalWidth > img.naturalHeight;
+            img.classList.toggle('landscape', landscape);
+            if (wide) {
+              img.parentElement?.classList.toggle('portrait', !landscape);
+              img.classList.add('ready');
+            }
+          }}
+        />
+      ) : (
+        <b>{item.title.slice(0, 1)}</b>
+      )}
     </span>
   );
 }
@@ -569,7 +979,18 @@ function Setup() {
               {pair ? 'Reconnect' : 'Show pairing code'}
             </button>
             {pair && (
-              <button type="button" onClick={forget}>
+              <button type="button" onClick={back}>
+                <Icon name="back" /> Back
+              </button>
+            )}
+            {pair && (
+              <button
+                type="button"
+                onClick={() => {
+                  sheet = 'forget';
+                  draw('cancelForget');
+                }}
+              >
                 Forget PC
               </button>
             )}
@@ -586,9 +1007,22 @@ function Setup() {
               </>
             )}
             <button data-focus="cancel" onClick={back}>
+              <Icon name="back" />
               Change address
             </button>
-            {pair && <button onClick={forget}>Forget PC</button>}
+            {pair && window.tizen && (
+              <button onClick={() => window.tizen?.application.getCurrentApplication().exit()}>Exit</button>
+            )}
+            {pair && (
+              <button
+                onClick={() => {
+                  sheet = 'forget';
+                  draw('cancelForget');
+                }}
+              >
+                Forget PC
+              </button>
+            )}
           </>
         )}
         <p role="status">{status}</p>
@@ -607,180 +1041,845 @@ function Brand() {
   return (
     <div class="brand">
       <img src="icon.png" alt="" />
-      BlackPearl
+      <span>BlackPearl</span>
     </div>
   );
 }
-function Cards({ items, row = false }: { items: Message[]; row?: boolean }) {
+function Navigation() {
   return (
-    <div class={row ? 'rail' : 'grid'}>
-      {items.map((e, i) => {
-        const id = page().items.indexOf(e);
-        return (
-          <button
-            key={e.id + ':' + i}
-            class="card"
-            data-focus={id === 0 ? 'first' : 'entry' + id}
-            onClick={() => choose(e)}
-          >
-            <Poster item={e} />
-            <strong>{e.title}</strong>
-            <span>{e.caption}</span>
-          </button>
-        );
-      })}
+    <nav aria-label="Library">
+      <Brand />
+      {nav.map((n) => (
+        <button
+          aria-current={tab === n ? 'page' : undefined}
+          data-section={n}
+          data-focus={'nav-' + n}
+          key={n}
+          onClick={() => navigate(n)}
+        >
+          <Icon name={n} />
+          <span>{n}</span>
+        </button>
+      ))}
+      <div class="host">
+        <i />
+        {pc}
+      </div>
+    </nav>
+  );
+}
+function Meter({ item }: { item: Message }) {
+  if (!item.positionMs) return null;
+  const max = item.runtimeMinutes * 60000;
+  return max > 0 ? (
+    <span class="meter">
+      <i style={{ width: Math.min(100, (item.positionMs * 100) / max) + '%' }} />
+    </span>
+  ) : (
+    <small class="elapsed">{time(item.positionMs)}</small>
+  );
+}
+function WatchState({ item }: { item: Message }) {
+  const started = item.positionMs > 0;
+  return (
+    <span class={'watch-state ' + (item.watched ? 'finished' : started ? 'started' : 'new')}>
+      <i aria-hidden="true" />
+      {item.watched ? 'Watched' : started ? 'In progress' : 'Unwatched'}
+    </span>
+  );
+}
+function Tile({
+  item: e,
+  id,
+  slot,
+  episode = false
+}: {
+  item: Message;
+  id: string;
+  slot: number;
+  episode?: boolean;
+}) {
+  const queue = e.level === 'queue',
+    current = episode && page().hero?.id === e.id;
+  const continuingShow = e.level === 'episode' && e.homeSection === 'continue' && e.title.includes(' · ');
+  const [show, ...episodeTitle] = continuingShow ? e.title.split(' · ') : [];
+  const title =
+    episode && e.episode != null
+      ? e.title
+          .replace(/^Episode (\d+(?:–\d+)?) · /, '$1. ')
+          .replace(/^(?!Episode |\d+(?:–\d+)?\. )/, e.episode + '. ')
+      : continuingShow
+        ? show
+        : e.title;
+  const meta = episode
+    ? duration(e.runtimeMinutes)
+    : continuingShow
+      ? [episodeLabel(e), episodeTitle.join(' · ').replace(/^Episode \d+ · /, '')].filter(Boolean).join(' · ')
+      : e.caption || formatMeta(e);
+  return (
+    <button
+      data-focus={id}
+      data-slot={slot}
+      aria-current={current || undefined}
+      class={'card' + (current ? ' current' : '') + (queue ? ' queue' : '')}
+      onClick={() => choose(e)}
+    >
+      <span class="cover">
+        {queue && !e.artwork ? <Icon name="Queues" /> : <Poster item={e} />}
+        <Meter item={e} />
+        {current && <span class="selection">Selected</span>}
+      </span>
+      <strong>{title}</strong>
+      <span class="meta">
+        {episode ? (
+          <>
+            <WatchState item={e} />
+            {meta && '  ·  '}
+          </>
+        ) : (
+          e.watched && <span class="seen">Watched · </span>
+        )}
+        {meta}
+      </span>
+    </button>
+  );
+}
+function Cards({
+  items,
+  row = false,
+  episodes = false,
+  group = 'entry'
+}: {
+  items: Message[];
+  row?: boolean;
+  episodes?: boolean;
+  group?: string;
+}) {
+  return (
+    <div class={(row ? 'rail' : 'grid') + (episodes ? ' episodes' : '')}>
+      {items.map((e, i) => (
+        <Tile
+          key={e.id + ':' + i}
+          item={e}
+          slot={i}
+          episode={episodes}
+          id={i === 0 && group === 'entry' ? 'first' : group + i}
+        />
+      ))}
     </div>
+  );
+}
+function More({ p }: { p: Page }) {
+  const anchor = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!anchor.current) return;
+    if (!window.IntersectionObserver) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) void extend(p);
+      },
+      { root: anchor.current.closest('main'), rootMargin: '65% 0px' }
+    );
+    observer.observe(anchor.current);
+    return () => observer.disconnect();
+  }, [p, p.next, p.error]);
+  if (p.error) return <button onClick={() => void extend(p)}>Retry · {p.error}</button>;
+  return (
+    <div class="more" ref={anchor} role="status">
+      Loading more…
+    </div>
+  );
+}
+function Actions({ item: e, detail = false }: { item: Message; detail?: boolean }) {
+  const from = e.positionMs >= 10000;
+  return (
+    <div class="actions">
+      {e.playable && (
+        <button data-focus={detail ? 'play' : 'first'} class="primary" onClick={() => run(play(e))}>
+          <Icon name="play" />
+          {from ? 'Resume' : e.episode != null ? 'Play episode' : 'Play'}
+        </button>
+      )}
+      {!detail && (
+        <button data-focus={e.playable ? 'info' : 'first'} onClick={() => choose(e)}>
+          <Icon name={serial(e) ? 'Shows' : 'info'} />
+          {serial(e) ? 'Episodes' : 'Details'}
+        </button>
+      )}
+      {detail && from && (
+        <button data-focus="restart" onClick={() => run(play(e, 0))}>
+          <Icon name="restart" />
+          Start over
+        </button>
+      )}
+      {detail && e.playable && (
+        <button data-focus="watch" onClick={() => run(mark(e))}>
+          <Icon name={e.watched ? 'restart' : 'check'} />
+          {e.watched ? 'Mark unwatched' : 'Mark watched'}
+        </button>
+      )}
+      {e.homeSection === 'continue' && (
+        <button
+          class="round"
+          title="Hide from Continue watching"
+          aria-label="Hide from Continue watching"
+          data-focus="hide"
+          onClick={() => run(hideContinue(e))}
+        >
+          <Icon name="hide" />
+        </button>
+      )}
+      {detail && (
+        <button
+          data-default={!e.playable || undefined}
+          data-focus="return"
+          class="round"
+          aria-label="Back"
+          onClick={back}
+        >
+          <Icon name="back" />
+        </button>
+      )}
+    </div>
+  );
+}
+function Hero({ item: e, detail = false }: { item: Message; detail?: boolean }) {
+  const p = page(),
+    show = detail && p.filters.parentId;
+  const parts = !show && e.level === 'episode' && e.homeSection === 'continue' ? e.title.split(' · ') : [e.title];
+  const title = show ? p.title : parts[0];
+  const left = e.runtimeMinutes ? Math.max(1, Math.ceil(e.runtimeMinutes - e.positionMs / 60000)) : 0;
+  const facts =
+    show || parts.length > 1
+      ? [
+          episodeLabel(e),
+          parts.length > 1
+            ? parts
+                .slice(1)
+                .join(' · ')
+                .replace(/^Episode \d+ · /, '')
+            : e.title === title
+              ? ''
+              : e.title.replace(/^Episode \d+ · /, ''),
+          duration(e.runtimeMinutes)
+        ]
+          .filter(Boolean)
+          .join('   ·   ')
+      : detail
+        ? [e.year, duration(e.runtimeMinutes)].filter(Boolean).join('   ·   ')
+        : formatMeta(e);
+  const description = e.overview || p.detail?.overview;
+  const label = detail
+    ? show
+      ? 'Series'
+      : e.kind === 'Movie'
+        ? 'Film'
+        : e.kind
+    : e.homeSection === 'continue'
+      ? 'Continue watching'
+      : 'From your library';
+  return (
+    <div class="hero">
+      <div class="backdrop">
+        <Poster item={e.artwork ? e : p.detail || e} wide />
+      </div>
+      <div class="story">
+        <div class="eyebrow">
+          <i />
+          {label}
+        </div>
+        <h1 class={title.length > 30 ? 'long' : title.length > 18 ? 'medium' : ''}>{title}</h1>
+        <div class="facts">
+          {facts && <span>{facts}</span>}
+          {detail && e.playable && <WatchState item={e} />}
+        </div>
+        {description && <p tabIndex={detail ? -1 : undefined}>{description}</p>}
+        {e.positionMs > 0 && (
+          <div class="resume">
+            <Meter item={e} />
+            {left > 0 && <span>{duration(left)} left</span>}
+          </div>
+        )}
+        <Actions item={e} detail={detail} />
+      </div>
+    </div>
+  );
+}
+function SeasonBar({ p }: { p: Page }) {
+  const row = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const strip = row.current!;
+    const tabs = Array.from(strip.querySelectorAll('button'));
+    // Keep clipped tabs in the D-pad order so moving to one reveals it in full.
+    function fitTabs() {
+      const { left, right } = strip.getBoundingClientRect();
+      const bounds = tabs.map((tab) => tab.getBoundingClientRect());
+      bounds.forEach((b, i) => tabs[i].classList.toggle('partial', b.left < left || b.right > right));
+    }
+    fitTabs();
+    strip.addEventListener('scroll', fitTabs);
+    window.addEventListener('resize', fitTabs);
+    return () => {
+      strip.removeEventListener('scroll', fitTabs);
+      window.removeEventListener('resize', fitTabs);
+    };
+  }, [p.seasons]);
+  return (
+    <div class="seasons">
+      <h2>{p.title}</h2>
+      <div class="season-scroll" ref={row}>
+        {p.seasons?.map((s) => (
+          <button
+            key={s.season}
+            data-focus={'season' + s.season}
+            aria-pressed={p.filters.season === s.season}
+            onClick={() => void switchSeason(s)}
+          >
+            {s.title}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+function Detail({ p }: { p: Page }) {
+  const show = !!p.filters.parentId;
+  const related = show ? p.items : p.items.filter((e) => e.id !== p.detail?.id);
+  const hasMore = !!(related.length || p.seasons?.length || p.error || (!busy && more(p)));
+  const heading = show ? 'Episodes' : 'More from your library';
+  return (
+    <>
+      <div class="title-screen">
+        <Hero item={p.hero!} detail />
+        {hasMore ? (
+          <button class="jump" data-jump tabIndex={-1} onClick={focusBelow}>
+            {heading}
+            <Icon name="down" />
+          </button>
+        ) : (
+          show && <p class="no-episodes">{busy ? 'Loading episodes…' : 'No available episodes.'}</p>
+        )}
+      </div>
+      {hasMore && (
+        <section class="chapters" aria-label={heading}>
+          {show ? <SeasonBar p={p} /> : <h2>{heading}</h2>}
+          {busy ? (
+            <p class="waiting">Loading…</p>
+          ) : (
+            <>
+              {show && !related.length && !p.error && <p>No available episodes in this season.</p>}
+              <Cards items={related} episodes={show} group={show ? 'episode' : 'related'} />
+              {p.error && !p.items.length ? (
+                <button onClick={() => void load()}>Retry · {p.error}</button>
+              ) : (
+                more(p) && <More p={p} />
+              )}
+            </>
+          )}
+        </section>
+      )}
+    </>
+  );
+}
+function Mystery({ p }: { p: Page }) {
+  const d = p.deck,
+    e = d.pick;
+  return (
+    <div class={'mystery' + (d.waiting ? ' drawing' : '')}>
+      <div class="mystery-copy">
+        <div class="eyebrow">
+          <Icon name="Mystery pick" />
+          Mystery pick
+        </div>
+        <div class="filters">
+          {(
+            [
+              ['pool', poolNames],
+              ['kind', types],
+              ['length', lengths]
+            ] as const
+          ).map(([field, choices]) => (
+            <button data-focus={field} onClick={() => void reshuffle(field)}>
+              {choices[d[field]]}
+              <Icon name="right" />
+            </button>
+          ))}
+        </div>
+        <div class="pick-caption" key={e?.id}>
+          <h1>{e?.title || 'Nothing matches'}</h1>
+          <div class="facts">
+            {d.message ||
+              (e &&
+                [formatMeta(e), e.watched ? 'Watched' : e.positionMs ? 'In progress' : '']
+                  .filter(Boolean)
+                  .join('  ·  '))}
+          </div>
+          <p>{e?.overview}</p>
+        </div>
+        <div class="actions">
+          <button class="primary" data-focus="draw" onClick={() => void reshuffle()}>
+            <Icon name="shuffle" />
+            {d.waiting ? 'Drawing…' : 'Draw again'}
+          </button>
+          {e?.playable && (
+            <button data-focus="pickPlay" onClick={() => run(play(e))}>
+              <Icon name="play" />
+              {e.positionMs ? 'Resume' : 'Play'}
+            </button>
+          )}
+          {e && (
+            <button data-focus="pickDetails" onClick={() => choose(e)}>
+              <Icon name="info" />
+              {serial(e) ? 'Episodes' : 'Details'}
+            </button>
+          )}
+        </div>
+      </div>
+      <div class="fan">
+        {e ? (
+          <button class="pick" data-focus="pick" key={e.id} onClick={() => choose(e)} aria-label={e.title}>
+            <Poster item={e} />
+          </button>
+        ) : (
+          <Icon name="Mystery pick" />
+        )}
+      </div>
+    </div>
+  );
+}
+function Home({ p }: { p: Page }) {
+  const group = (id: string) => p.items.filter((e) => e.homeSection === id);
+  const continuing = group('continue'),
+    unseen = group('unwatched'),
+    suggestions = group('suggestions');
+  const hero = continuing.shift() || suggestions.shift() || unseen.shift() || p.items[0];
+  return (
+    <>
+      <Hero item={hero} />
+      {continuing.length > 0 && (
+        <section>
+          <h2>Keep watching</h2>
+          <Cards items={continuing} group="continue" row />
+        </section>
+      )}
+      <section>
+        <h2>Unwatched</h2>
+        {unseen.length ? (
+          <div class="rail">
+            {unseen.slice(0, 5).map((item, i) => (
+              <Tile item={item} id={'unseen' + i} key={item.id} slot={i} />
+            ))}
+            <button
+              class="card view-all"
+              data-focus="unwatched"
+              onClick={() => push('Unwatched', { unwatched: true })}
+            >
+              <span class="cover">
+                {unseen[5] && <Poster item={unseen[5]} />}
+                <span class="browse-all">
+                  <Icon name="right" />
+                  View all
+                </span>
+              </span>
+              <strong>Unwatched</strong>
+              <span class="meta">Full collection</span>
+            </button>
+          </div>
+        ) : (
+          <p>You’re all caught up.</p>
+        )}
+      </section>
+      {['Movie', 'Show', 'Anime'].map((kind, i) => {
+        const items = suggestions.filter((e) => e.kind === kind);
+        return items.length ? (
+          <section key={kind}>
+            <h2>{['Films to try', 'Shows to try', 'Anime to try'][i]}</h2>
+            <Cards items={items} row group={kind} />
+          </section>
+        ) : null;
+      })}
+    </>
+  );
+}
+function ConfirmForget() {
+  return (
+    <div class="veil">
+      <div class="confirm" data-modal role="dialog" aria-label="Forget PC">
+        <h2>Forget this PC?</h2>
+        <p>You’ll need a new pairing code to reconnect this TV.</p>
+        <button data-focus="cancelForget" onClick={back}>
+          Cancel
+        </button>
+        <button onClick={forget}>Forget PC</button>
+      </div>
+    </div>
+  );
+}
+function Themes() {
+  return (
+    <section class="themes" aria-label="Themes">
+      <h2>Themes</h2>
+      <div class="palettes">
+        {themes.map((t) => (
+          <button
+            key={t}
+            data-theme={t}
+            data-focus={'theme-' + t}
+            aria-pressed={theme === t}
+            onClick={() => {
+              theme = t;
+              document.documentElement.dataset.theme = t;
+              preferences();
+            }}
+          >
+            <i aria-hidden="true" />
+            {t}
+            {theme === t && <span>Active</span>}
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}
+function ChangeAddress() {
+  const [error, setError] = useState('');
+  return (
+    <div class="veil" data-modal role="dialog" aria-modal="true" aria-label="Change PC address">
+      <form
+        class="confirm edit-address"
+        onSubmit={(e) => {
+          e.preventDefault();
+          let target: string;
+          try {
+            target = addressOf(String(new FormData(e.currentTarget).get('address')));
+          } catch (error) {
+            setError(err(error));
+            focus('pc-draft');
+            return;
+          }
+          reset();
+          address = target;
+          start();
+        }}
+      >
+        <h2>Change PC address</h2>
+        <p>Enter the address shown under Samsung TV in BlackPearl on your PC.</p>
+        <label>
+          PC address
+          <input
+            name="address"
+            data-focus="pc-draft"
+            defaultValue={address}
+            placeholder="IPv4 address and port"
+            aria-invalid={!!error}
+            onInput={() => setError('')}
+          />
+        </label>
+        {error && <p role="alert">{error}</p>}
+        <div>
+          <button type="button" data-focus="address-back" onClick={back}>
+            <Icon name="back" /> Back to Settings
+          </button>
+          <button type="submit" class="primary">
+            Reconnect
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+function Controls() {
+  return (
+    <section class="shortcuts" aria-label="Controls">
+      <h2>Controls</h2>
+      <button
+        data-focus="hold-actions"
+        role="switch"
+        aria-checked={holdActions}
+        aria-label="Hold Left for Back and Right for Select"
+        onClick={() => {
+          holdActions = !holdActions;
+          preferences();
+        }}
+      >
+        <span>
+          Back and Select<strong>{holdActions ? 'On' : 'Off'}</strong>
+        </span>
+        <small>
+          Hold{' '}
+          <kbd>
+            <Icon name="back" />
+          </kbd>{' '}
+          to go back
+        </small>
+        <small>
+          Hold{' '}
+          <kbd class="key-right">
+            <Icon name="back" />
+          </kbd>{' '}
+          to select
+        </small>
+      </button>
+      <button
+        data-focus="hold-top"
+        role="switch"
+        aria-checked={holdTop}
+        aria-label="Hold Up to jump to the top"
+        onClick={() => {
+          holdTop = !holdTop;
+          preferences();
+        }}
+      >
+        <span>
+          Jump to top<strong>{holdTop ? 'On' : 'Off'}</strong>
+        </span>
+        <small>
+          Tap{' '}
+          <kbd class="key-up">
+            <Icon name="back" />
+          </kbd>{' '}
+          to move up one row
+        </small>
+        <small>
+          Hold{' '}
+          <kbd class="key-up">
+            <Icon name="back" />
+          </kbd>{' '}
+          to jump to the top
+        </small>
+      </button>
+    </section>
+  );
+}
+function Settings() {
+  return (
+    <div class="settings">
+      <h1>Settings</h1>
+      <div class="columns">
+        <section>
+          <h2>Playback</h2>
+          <button
+            data-focus="autoplay"
+            onClick={() => {
+              autoplay = !autoplay;
+              preferences();
+            }}
+          >
+            <Icon name="next" />
+            Play next automatically<strong>{autoplay ? 'On' : 'Off'}</strong>
+          </button>
+          <button
+            data-focus="size"
+            onClick={() => {
+              subtitleSize = (subtitleSize + 1) % 3;
+              preferences();
+            }}
+          >
+            <Icon name="subtitle" />
+            Subtitle size<strong>{['Small', 'Medium', 'Large'][subtitleSize]}</strong>
+          </button>
+          <div class={'sample size' + subtitleSize}>A preview of your subtitles.</div>
+        </section>
+        <section>
+          <h2>This TV</h2>
+          <div class="connection">
+            <Icon name="pc" />
+            <div>
+              <strong>{pc}</strong>
+              <span>
+                <i />
+                Connected · {address}
+              </span>
+            </div>
+          </div>
+          <button
+            data-focus="address"
+            onClick={() => {
+              sheet = 'address';
+              draw('pc-draft');
+            }}
+          >
+            Change address
+            <Icon name="right" />
+          </button>
+          <button
+            data-focus="remote"
+            onClick={() => {
+              sheet = 'remote';
+              draw('close');
+            }}
+          >
+            Phone remote
+            <Icon name="right" />
+          </button>
+          <button
+            data-focus="about"
+            onClick={() => {
+              sheet = 'about';
+              draw('close');
+            }}
+          >
+            About this TV
+            <Icon name="right" />
+          </button>
+          <button
+            data-focus="forget"
+            onClick={() => {
+              sheet = 'forget';
+              draw('cancelForget');
+            }}
+          >
+            Forget PC
+            <Icon name="right" />
+          </button>
+        </section>
+        <Controls />
+      </div>
+      <Themes />
+      {(sheet === 'about' || sheet === 'remote') && (
+        <div class="veil">
+          <div class="confirm" data-modal role="dialog">
+            {sheet === 'about' ? (
+              <>
+                <h2>{name}</h2>
+                <p>BlackPearl TV {__VERSION__}</p>
+                <p class="diagnostics">{navigator.userAgent}</p>
+              </>
+            ) : (
+              <>
+                <h2>Phone remote</h2>
+                <p>
+                  On the PC, allow TV control for your phone in Paired devices. In BlackPearl Mobile, open Play on
+                  and choose {name}.
+                </p>
+              </>
+            )}
+            <button data-focus="close" onClick={back}>
+              Close
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+function Browse({ p }: { p: Page }) {
+  const search = tab === 'Search' && pages.length === 1;
+  return (
+    <>
+      {!p.filters.home && (
+        <div class="heading title">
+          {pages.length > 1 && (
+            <button class="round" aria-label="Back" onClick={back}>
+              <Icon name="back" />
+            </button>
+          )}
+          {search ? (
+            <form
+              onSubmit={(ev) => {
+                ev.preventDefault();
+                navigate('Search', String(new FormData(ev.currentTarget).get('query')).trim());
+              }}
+            >
+              <input
+                data-focus="query"
+                onInput={(ev) => {
+                  if (!ev.isComposing) searchAsYouType(ev.currentTarget.value);
+                }}
+                onCompositionEnd={(ev) => searchAsYouType(ev.currentTarget.value)}
+                name="query"
+                maxLength={100}
+                aria-label="Search"
+                placeholder="Search your library"
+                defaultValue={p.filters.query}
+              />
+              <button data-focus="submit-query" type="submit">
+                <Icon name="Search" />
+                Search
+              </button>
+            </form>
+          ) : (
+            <h1>{p.title}</h1>
+          )}
+          {p.total > 0 && (
+            <span class="count">
+              {p.total} {p.total === 1 ? 'title' : 'titles'}
+            </span>
+          )}
+        </div>
+      )}
+      {busy ? (
+        <p role="status">{search ? 'Searching…' : 'Loading the library…'}</p>
+      ) : p.error && !p.items.length ? (
+        <>
+          <p>{p.error}</p>
+          <button onClick={() => void load()}>Retry</button>
+        </>
+      ) : !p.items.length ? (
+        <p>
+          {search
+            ? !p.filters.query
+              ? 'Type a title here or search from your phone.'
+              : 'No matching titles. Try a different search.'
+            : 'No titles here yet.'}
+        </p>
+      ) : p.filters.home ? (
+        tab === 'Mystery pick' ? (
+          <div class="draw-page">
+            <Mystery p={p} />
+          </div>
+        ) : (
+          <Home p={p} />
+        )
+      ) : (
+        <>
+          <Cards items={p.items} />
+          {more(p) && <More p={p} />}
+        </>
+      )}
+    </>
   );
 }
 function Library() {
-  const p = page(),
-    e = selected;
-  if (e)
-    return (
-      <main class="detail">
-        <Poster item={e} />
-        <div>
-          <span>{e.caption}</span>
-          <h1>{e.title}</h1>
-          <p tabIndex={-1}>{e.overview}</p>
-          <button class="primary" data-focus="play" onClick={() => run(play(e))}>
-            {e.positionMs ? 'Resume · ' + time(e.positionMs) : 'Play'}
-          </button>
-          {e.positionMs > 0 && <button onClick={() => run(play(e, 0))}>Start over</button>}
-          <button onClick={() => run(mark(e))}>{e.watched ? 'Mark unwatched' : 'Mark watched'}</button>
-          {e.homeSection === 'continue' && (
-            <button onClick={() => run(mark(e, true))}>Hide from Continue watching</button>
-          )}
-          <button onClick={back}>Back</button>
-        </div>
-      </main>
-    );
-  const groups = new Map<string, Message[]>();
-  const names: Message = {
-    continue: 'Continue watching',
-    unwatched: 'Unwatched',
-    suggestions: 'Suggestions',
-    mystery: 'Mystery pick'
-  };
-  if (p.filters.home)
-    for (const item of p.items) {
-      const group = item.homeSection || 'library';
-      if (!groups.has(group)) groups.set(group, []);
-      groups.get(group)!.push(item);
-    }
+  const p = page();
   return (
     <>
-      <header>
-        <Brand />
-        {nav.map((n) => (
-          <button key={n} class={tab === n ? 'active' : ''} onClick={() => navigate(n)}>
-            {n}
-          </button>
-        ))}
-      </header>
-      <main class="library" key={p.title + ':' + pages.length}>
-        {tab === 'Settings' ? (
-          <>
-            <h1>{name}</h1>
-            <p>
-              Connected to {pc} · {address}
-            </p>
-            <p>
-              BlackPearl TV {__VERSION__} · {navigator.userAgent}
-            </p>
-            <p>To use your phone as a remote, allow TV control in the PC’s list of paired devices.</p>
-            <button
-              data-focus="address"
-              onClick={() => {
-                reset();
-                draw('address');
-              }}
-            >
-              Change address
-            </button>
-            <button onClick={forget}>Forget PC</button>
-          </>
-        ) : (
-          <>
-            {pages.length > 1 && (
-              <button class="back" onClick={back}>
-                ‹ Back
-              </button>
-            )}
-            {tab === 'Search' && pages.length === 1 ? (
-              <form
-                onSubmit={(ev) => {
-                  ev.preventDefault();
-                  navigate('Search', String(new FormData(ev.currentTarget).get('query')).trim());
-                }}
-              >
-                <input
-                  key={p.filters.query}
-                  data-focus="query"
-                  name="query"
-                  maxLength={100}
-                  aria-label="Search"
-                  placeholder="Search your library"
-                  defaultValue={p.filters.query}
-                />
-                <button type="submit">Search</button>
-              </form>
-            ) : (
-              <div class="heading">
-                <h1>{p.title === 'Home' ? pc : p.title}</h1>
-                {p.filters.home && (
-                  <button onClick={() => push('Unwatched', { unwatched: true })}>All unwatched</button>
-                )}
-              </div>
-            )}
-            {busy ? (
-              <p>Loading the library…</p>
-            ) : p.error ? (
-              <>
-                <p>{p.error}</p>
-                <button onClick={() => load()}>Retry</button>
-              </>
-            ) : !p.items.length ? (
-              <p>
-                {tab === 'Search' && !p.filters.query
-                  ? 'Type a title here or search from your phone.'
-                  : 'No titles here yet.'}
-              </p>
-            ) : p.filters.home ? (
-              Array.from(groups, ([id, items]) => (
-                <section key={id}>
-                  <h2>{names[id] || 'Library'}</h2>
-                  <Cards items={items} row />
-                </section>
-              ))
-            ) : (
-              <Cards items={p.items} />
-            )}
-            {!busy && p.total > p.pageSize && (
-              <footer>
-                {[-1, 1].map((delta) => (
-                  <button
-                    disabled={delta < 0 ? !p.filters.page : ((p.filters.page || 0) + 1) * p.pageSize >= p.total}
-                    onClick={() => {
-                      p.filters.page = (p.filters.page || 0) + delta;
-                      p.focus = 'first';
-                      load();
-                    }}
-                  >
-                    {delta < 0 ? 'Previous' : 'Next'} page
-                  </button>
-                ))}
-                <span>
-                  {(p.filters.page || 0) + 1} / {Math.ceil(p.total / p.pageSize)}
-                </span>
-              </footer>
-            )}
-          </>
-        )}
+      <Navigation />
+      <main
+        class={'library' + (p.detail ? ' detail' : p.filters.home && tab === 'Home' ? ' home' : '')}
+        key={p.key}
+      >
+        {p.detail ? <Detail p={p} /> : tab === 'Settings' ? <Settings /> : <Browse p={p} />}
       </main>
     </>
   );
 }
+
+function UpNext({ p }: { p: Player }) {
+  const next = p.next;
+  if (!next) return null;
+  // The PC includes the episode number in both the queue title and detail.
+  const detail = next.detail?.replace(/^Season \d+ · Episode \d+(?:–\d+)?(?: · |$)/, '');
+  return (
+    <div class="up-next" role="group" aria-label="Up next">
+      <div>
+        <span class="eyebrow">
+          <i />
+          Up next in {p.countdown}s
+        </span>
+        <h2>{next.title}</h2>
+        {detail && <p>{detail}</p>}
+      </div>
+      <button data-focus="play-next" onClick={() => run(p.step(false))}>
+        <Icon name="play" />
+        Play now
+      </button>
+      <button onClick={() => p.stop()}>Cancel</button>
+      <span class="countdown" style={{ transform: 'scaleX(' + p.countdown / nextDelaySeconds + ')' }} />
+    </div>
+  );
+}
+
 function Playback({ p }: { p: Player }) {
   const s = p.stream;
   if (p.loading || !s)
@@ -790,96 +1889,138 @@ function Playback({ p }: { p: Player }) {
         <button onClick={back}>Cancel</button>
       </div>
     );
+  const names: Record<string, string> = { audio: 'Audio', subtitle: 'Subtitles', quality: 'Quality' };
   const options: Message[] =
     sheet === 'quality'
       ? s.qualities.filter((x: string) => x !== 'original').map((x: string) => ({ index: x, title: x }))
       : [...(sheet === 'subtitle' ? [{ index: -1, title: 'Off' }] : []), ...(s[sheet + 'Tracks'] || [])];
+  const active = sheet === 'quality' ? s.quality : (s[sheet + 'Track'] ?? -1);
+  const show = (k: string) => {
+    sheet = sheet === k ? '' : k;
+    draw(sheet ? 'option' : k);
+    reveal();
+  };
   return (
     <>
-      {Array.from(p.captions, ([row, lines]) => (
-        <div key={row} class={'captions ' + row + (controls ? ' raised' : '')}>
-          {lines.map(({ side, text }) => (
-            <div class={'caption ' + side}>{text}</div>
-          ))}
-        </div>
-      ))}
-      {controls && (
-        <div class="dock">
-          {p.countdown > 0 && (
-            <div>
-              <h2>
-                Up next in {p.countdown}s · {p.next?.title}
-              </h2>
-              <button onClick={() => run(p.step(false))}>Play now</button>
-              <button onClick={back}>Cancel</button>
-            </div>
-          )}
-          <h2>{s.title}</h2>
-          <div class="timeline">
-            <span>{time(p.position)}</span>
-            <progress max={s.durationMs} value={p.position} />
-            <span>{time(s.durationMs)}</span>
+      {!p.countdown &&
+        Array.from(p.captions, ([row, lines]) => (
+          <div
+            key={row}
+            class={
+              'captions ' + row + ' size' + subtitleSize + (controls ? ' raised' : '') + (sheet ? ' choosing' : '')
+            }
+          >
+            {lines.map(({ side, text }) => (
+              <div class={'caption ' + side}>{text}</div>
+            ))}
           </div>
-          <button disabled={!s.previous} onClick={() => run(p.step(true))}>
-            Previous
-          </button>
-          <button onClick={() => p.seek(p.position - 10000)}>−10s</button>
-          <button data-default data-focus="toggle" onClick={() => run(p.toggle())}>
-            {p.paused ? 'Play' : 'Pause'}
-          </button>
-          <button onClick={() => p.seek(p.position + 10000)}>+10s</button>
-          <button disabled={!p.next} onClick={() => run(p.step(false))}>
-            Next
-          </button>
-          {['audio', 'subtitle', 'quality'].map((k) => (
+        ))}
+      {controls && (
+        <div class={fadingControls && !p.countdown ? 'dock leaving' : 'dock'}>
+          {p.countdown > 0 && <UpNext p={p} />}
+          <Timeline key={s.streamId} p={p} reveal={reveal} />
+          <div class="transport">
+            <button class="round" disabled={!s.previous} aria-label="Previous" onClick={() => run(p.step(true))}>
+              <Icon name="previous" />
+            </button>
+            <button class="round skip" aria-label="Back 10 seconds" onClick={() => p.seek(p.position - 10000)}>
+              <Icon name="restart" />
+              <span>10</span>
+            </button>
             <button
+              class="round toggle"
+              aria-label={p.paused ? 'Play' : 'Pause'}
+              data-default
+              data-focus="toggle"
+              onClick={() => run(p.toggle())}
+            >
+              <Icon name={p.paused ? 'play' : 'pause'} />
+            </button>
+            <button
+              class="round skip forward"
+              aria-label="Forward 10 seconds"
+              onClick={() => p.seek(p.position + 10000)}
+            >
+              <Icon name="restart" />
+              <span>10</span>
+            </button>
+            <button class="round" disabled={!p.next} aria-label="Next" onClick={() => run(p.step(false))}>
+              <Icon name="next" />
+            </button>
+            <div class="spacer" />
+            {Object.keys(names).map((k) => (
+              <button
+                key={k}
+                data-focus={k}
+                aria-label={names[k]}
+                aria-expanded={sheet === k}
+                onClick={() => show(k)}
+              >
+                <Icon name={k} />
+                {k === 'quality' ? s.quality : names[k]}
+              </button>
+            ))}
+            <button
+              class="loop"
+              data-focus="loop"
+              aria-label={'Loop · ' + ['Off', 'All', 'One'][p.loop]}
               onClick={() => {
-                sheet = k;
-                draw('option');
+                p.loop = (p.loop + 1) % 3;
+                draw();
               }}
             >
-              {k === 'quality' ? s.quality : k === 'audio' ? 'Audio' : 'Subtitles'}
+              <Icon name="loop" />
+              {['Off', 'All', 'One'][p.loop]}
             </button>
-          ))}
-          <button
-            onClick={() => {
-              p.loop = (p.loop + 1) % 3;
-              draw();
-            }}
-          >
-            Loop · {['Off', 'All', 'One'][p.loop]}
-          </button>
-          <button onClick={back}>Stop</button>
+            <button class="round" aria-label="Stop" onClick={() => p.stop()}>
+              <Icon name="stop" />
+            </button>
+          </div>
         </div>
       )}
       {sheet && (
-        <aside data-modal>
-          <h2>{sheet}</h2>
-          {!options.length && <p>No tracks available</p>}
-          {options.map((t, i) => (
-            <button
-              data-focus={i === 0 ? 'option' : ''}
-              class={(sheet === 'quality' ? s.quality : (s[sheet + 'Track'] ?? -1)) === t.index ? 'active' : ''}
-              onClick={() => {
-                const k = sheet;
-                sheet = '';
-                run(p.change(k, t.index));
-                draw('toggle');
-              }}
-            >
-              {trackName(t)}
+        <div class="tray" key={sheet} data-modal role="dialog" aria-label={names[sheet]}>
+          <div class="tray-top">
+            <Icon name={sheet} />
+            <h2>{names[sheet]}</h2>
+            <button class="round" aria-label="Back" onClick={back}>
+              <Icon name="close" />
             </button>
-          ))}
-          <button onClick={back}>Back</button>
-        </aside>
+          </div>
+          {!options.length && <p>No tracks available</p>}
+          <div class="options">
+            {options.map((t, i) => {
+              const match = t.index === active;
+              return (
+                <button
+                  data-focus={match || (!i && !options.some((t) => t.index === active)) ? 'option' : 'opt' + i}
+                  aria-pressed={match}
+                  onClick={() => {
+                    const k = sheet;
+                    sheet = '';
+                    draw(k);
+                    reveal();
+                    run(p.change(k, t.index));
+                  }}
+                >
+                  <span>{t.title ? [t.title, t.layout].filter(Boolean).join('  ·  ') : trackName(t)}</span>
+                  {match && <Icon name="check" />}
+                </button>
+              );
+            })}
+          </div>
+        </div>
       )}
     </>
   );
 }
+
 function App() {
   return (
     <>
       {phase !== 'online' ? <Setup /> : player?.active ? <Playback p={player} /> : <Library />}
+      {sheet === 'address' && <ChangeAddress />}
+      {sheet === 'forget' && <ConfirmForget />}
       {notice && (
         <div class="toast" role="status">
           {notice}

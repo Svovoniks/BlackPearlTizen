@@ -10,6 +10,7 @@ function ipv4Route(candidate: string) {
 }
 
 export class Link {
+  streamV1 = false;
   private peer = new RTCPeerConnection({ iceServers: [] });
   private control = this.peer.createDataChannel('remote-v1');
   private data = this.peer.createDataChannel('media-v1');
@@ -82,6 +83,7 @@ export class Link {
         return;
       }
       if (m.type === 'welcome') {
+        this.streamV1 = !!m.features?.includes('tv-stream-v1');
         if (!m.features?.includes('tv-targets-v1'))
           return this.fail('Update BlackPearl on the PC for TV support.');
         if (!pair) {
