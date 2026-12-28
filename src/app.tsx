@@ -2190,6 +2190,7 @@ function Camera({ p }: { p: Page }) {
           </div>
           {limit < p.items.length && (
             <button
+              data-focus="camera-more"
               onClick={() => {
                 p.cameraLimit = limit + 60;
                 draw('file-' + p.items[limit].id);

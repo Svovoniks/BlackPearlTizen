@@ -360,6 +360,39 @@ test('phone movies and leaving My Camera take priority over a pending slideshow'
     assert.equal(await f.locator('.slide-menu').count(), 0);
   });
 
+  await t.test('returning from a phone movie keeps Show more in view and actionable', async () => {
+    await visit('Camera roll');
+    await f.evaluate(() => {
+      const { host } = window.TvReview;
+      const ask = host.ask.bind(host);
+      host.ask = async (type, fields) => {
+        if (type !== 'camera' || fields.folder !== 'roll' || fields.folders) return ask(type, fields);
+        const entries = Array.from({ length: 125 }, (_, i) => {
+          const id = 'large-' + i;
+          window.fixture.images[id] = window.fixture.images.roll0;
+          return { id, title: id + '.jpg', level: 'photo' };
+        });
+        return { total: entries.length, entries: entries.slice(fields.offset, fields.offset + 100) };
+      };
+    });
+    await f.locator('[data-focus=camera-refresh]').click();
+    const more = f.getByRole('button', { name: 'Show more' });
+    await more.focus();
+    await more.scrollIntoViewIfNeeded();
+    await phoneMovie(3);
+    await f.locator('.toggle:focus').waitFor();
+    await f.evaluate(() => window.TvReview.input('Back'));
+    await more.waitFor();
+    assert.ok(
+      await more.evaluate((button) => {
+        const rect = button.getBoundingClientRect();
+        return button === document.activeElement && rect.top >= 0 && rect.bottom <= innerHeight;
+      })
+    );
+    await p.keyboard.press('ArrowRight', { delay: 850 });
+    await f.locator('[data-focus=file-large-60]:focus').waitFor();
+  });
+
   // Delay only recursive listings, allowing the gallery itself to load normally.
   await f.evaluate(() => {
     const { host } = window.TvReview;
