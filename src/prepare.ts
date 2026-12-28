@@ -18,6 +18,7 @@ export function startTime(s: Message, from?: number) {
 export class Preparation {
   private delay: number;
   private expiry = 0;
+  private expiresAt = 0;
   private cancel = new AbortController();
   private pending = false;
   private segment?: { index: number; bytes: Promise<ArrayBuffer> };
@@ -26,12 +27,14 @@ export class Preparation {
   constructor(
     private link: Link,
     private video: HTMLVideoElement,
-    readonly id: string
+    readonly id: string,
+    readonly dataOnly = false
   ) {
     this.delay = window.setTimeout(() => void this.begin(), 120);
   }
   private async begin() {
     this.pending = true;
+    this.expiresAt = Date.now() + 25000;
     this.expiry = window.setTimeout(() => this.close(), 25000);
     const { signal } = this.cancel;
     try {
@@ -45,7 +48,8 @@ export class Preparation {
       this.token = s.streamId;
       if (s.kind === 'direct') {
         this.direct = new Direct(this.link.media, this.video, s, startTime(s));
-        await this.direct.warm();
+        if (this.dataOnly) await this.direct.prefetch();
+        else await this.direct.warm();
       } else if (s.kind === 'hls') {
         const index = Math.floor((startTime(s) * 1000) / s.segmentMs);
         const bytes = this.link.media.get('stream/' + s.streamId + '/' + index, signal);
@@ -56,6 +60,9 @@ export class Preparation {
       // An interrupted or unsuccessful warmup must never prevent normal Play.
       if (this.pending) this.close();
     }
+  }
+  get expiresSoon() {
+    return this.cancel.signal.aborted || (this.expiresAt > 0 && this.expiresAt - Date.now() < 5000);
   }
   take() {
     clearTimeout(this.delay);

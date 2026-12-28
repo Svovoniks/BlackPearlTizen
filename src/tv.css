@@ -1230,6 +1230,15 @@ video {
   color: #141618;
   box-shadow: 0 0.6vw 2vw #0007;
 }
+.camera-held-frame {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  background: #000;
+}
+.camera-held-frame,
 video {
   object-fit: contain;
 }
@@ -1896,4 +1905,245 @@ button.holding:focus {
   font-size: 1.05vw;
   background: rgba(var(--night), 0.96);
   box-shadow: 0 0.25vw 0.75vw #0005;
+}
+
+.camera-heading button:not(.round):not([data-focus='camera-refresh']) svg {
+  margin-right: 0.45vw;
+}
+.camera-title {
+  flex: 1;
+  min-width: 0;
+  margin-right: 1vw;
+}
+.camera-heading button {
+  flex: none;
+}
+.camera-heading button + button,
+.slide-picker + .slide-picker,
+.camera-selection button + button {
+  margin-left: 0.8vw;
+}
+.camera-selection {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  min-height: 3vw;
+  margin-bottom: 1vw;
+  font-size: 1.22vw;
+  color: var(--muted);
+}
+.camera-selection > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  margin-right: 1vw;
+}
+.camera-selection strong {
+  color: var(--accent);
+}
+.camera-selection button {
+  flex: none;
+  font-size: 1.12vw;
+  padding: 0.6vw 1vw;
+}
+.camera-selection button svg {
+  margin-right: 0.45vw;
+}
+.folder-check {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: absolute;
+  top: 0.85vw;
+  right: 0.85vw;
+  width: 1.82vw;
+  height: 1.82vw;
+  border-radius: 0.58vw;
+  border: 0.13vw solid var(--accent);
+}
+.folder-check svg {
+  width: 1.3vw;
+  height: 1.3vw;
+}
+.folder-check.picked {
+  background: var(--accent);
+  color: var(--ink);
+}
+.slide-picker {
+  position: relative;
+}
+.slide-picker > button svg {
+  width: 1.05vw;
+  margin-left: 0.76vw;
+}
+.slide-picker > button[aria-expanded='true'] {
+  background: var(--tint);
+}
+.slide-menu {
+  position: absolute;
+  left: 0;
+  top: calc(100% + 0.5vw);
+  z-index: 8;
+  background: var(--panel);
+  min-width: 100%;
+  padding: 0.45vw;
+  border-radius: 1.1vw;
+  box-shadow:
+    0 0.6vw 2vw #0009,
+    inset 0 0 0 0.08vw #ffffff1f;
+}
+.slide-menu button {
+  margin: 0;
+  height: 2.95vw;
+  background: transparent;
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  white-space: nowrap;
+  border-radius: 0.75vw;
+  min-height: 2.9vw;
+}
+.slide-menu button svg {
+  margin-left: 0.8vw;
+}
+.slide-menu button[aria-selected='true']:not(:focus) {
+  color: var(--accent);
+}
+.slide-options {
+  display: flex;
+  flex-wrap: wrap;
+  margin-bottom: 1vw;
+}
+.slide-options button {
+  font-size: 1.16vw;
+  padding: 0 1vw;
+}
+.slide-options strong {
+  margin-left: 0.7vw;
+  color: var(--accent);
+}
+.slide-options button:focus strong {
+  color: inherit;
+}
+.camera-grid {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+.camera-grid .cover {
+  height: 11vw;
+}
+.camera-folder,
+.camera-viewer,
+.camera-controls,
+.camera-controls button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.camera-folder {
+  color: var(--accent);
+  height: 100%;
+  background: var(--tint);
+  font-size: 3vw;
+}
+.camera-viewer,
+.camera-viewer img {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.camera-viewer img,
+video[hidden] + #app .camera-viewer {
+  background: black;
+}
+.camera-controls {
+  position: absolute;
+  bottom: 2vw;
+  left: 3vw;
+  right: 3vw;
+  padding: 0.8vw;
+  background: #05080bd9;
+  border-radius: 1.25vw;
+}
+.camera-controls strong {
+  flex: 1;
+  margin: 0 2vw;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.camera-controls button {
+  margin-left: 0.6vw;
+  padding: 0.8vw 1vw;
+  /* Switching both colors in one frame keeps rapid key presses legible. */
+  transition: transform 0.15s ease-out;
+}
+.camera-controls [aria-keyshortcuts='ArrowDown'] {
+  min-width: 8.7vw;
+}
+.camera-controls button.pressed,
+.camera-controls button.pressed:hover {
+  background: var(--accent);
+  color: var(--ink);
+}
+.camera-controls kbd {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.1vw;
+  height: 2.1vw;
+  margin-right: 0.6vw;
+  border: 0.1vw solid currentColor;
+  border-radius: 0.58vw;
+}
+.camera-controls kbd svg {
+  width: 1.6vw;
+  height: 1.6vw;
+  stroke-width: 2.4;
+}
+.arrow-Up svg {
+  transform: rotate(90deg);
+}
+.arrow-Down svg {
+  transform: rotate(-90deg);
+}
+.arrow-Right svg {
+  transform: rotate(180deg);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .camera-Fade {
+    animation: photo-in 360ms ease-out;
+  }
+  .camera-Slide {
+    animation: slide-in 360ms var(--ease-out);
+  }
+  .camera-slide-out {
+    animation: slide-out 360ms linear forwards;
+  }
+}
+@keyframes photo-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes slide-in {
+  from {
+    background-color: transparent;
+    transform: translateX(100%);
+  }
+  to {
+    background-color: transparent;
+    transform: translateX(0);
+  }
+}
+/* The held frame sits directly above the TV theme. Dim it to pure black
+   without exposing that background or darkening the incoming picture. */
+@keyframes slide-out {
+  to {
+    filter: brightness(0);
+  }
 }

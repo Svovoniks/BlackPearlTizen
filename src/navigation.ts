@@ -174,8 +174,16 @@ export function move(key: string) {
       return season ? select(season) : focus('play');
     } else if (document.querySelector('input[name="query"]')) return focus('query');
   }
-  const all = buttons();
+  let all = buttons();
   if (!all.includes(current)) return focus();
+  // A short settings row ends well before the Slideshow button. Choose
+  // the adjacent row first, then the closest horizontal position in it.
+  if (!horizontal) {
+    const rows = '.camera-heading, .slide-options, .camera-selection';
+    const row = current.closest(rows);
+    const next = sign > 0 ? row?.nextElementSibling : row?.previousElementSibling;
+    if (next?.matches(rows)) all = all.filter((el) => next.contains(el));
+  }
   const box = current.getBoundingClientRect();
 
   let best: HTMLElement | undefined,

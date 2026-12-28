@@ -1,4 +1,6 @@
 const icons: Record<string, string> = {
+  'My Camera': 'M2 7h5l2-3h6l2 3h5v13H2zM16 13a4 4 0 1 1-8 0 4 4 0 1 1 8 0',
+  folder: 'M2 19V5h7l3 3h9v4M2 19l3-8h18l-3 8z',
   Home: 'M3 10 12 3l9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z',
   Films: 'M3 10h18v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z M3 10 2 6l18-4 1 4z M7 5l3 3m4-5 3 4',
   Shows: 'M4 5h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V7q0-2 2-2z M8 22h8 M10 9l5 3-5 3z',

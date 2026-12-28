@@ -1,0 +1,500 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>BlackPearl TV · Interactive preview</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        font: 14px/1.4 var(--font-sans, system-ui, sans-serif);
+        color: var(--foreground);
+      }
+      #screen {
+        position: relative;
+        overflow: hidden;
+        isolation: isolate;
+        width: 100%;
+        aspect-ratio: 16/9;
+        border-radius: var(--radius);
+      }
+      #screen iframe {
+        position: absolute;
+        left: 0;
+        top: 0;
+        width: 1920px;
+        height: 1080px;
+        transform-origin: 0 0;
+        outline: none;
+        border: 0;
+      }
+      #screen:fullscreen {
+        background: black;
+        width: 100%;
+        height: 100%;
+        border-radius: 0;
+        aspect-ratio: auto;
+      }
+      #strip,
+      .row,
+      #keys,
+      button {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      #strip {
+        justify-content: space-between;
+        flex-wrap: wrap;
+        row-gap: 8px;
+        margin-top: 12px;
+      }
+      button,
+      select {
+        font: inherit;
+        font-size: 13px;
+        color: inherit;
+        cursor: pointer;
+        min-height: 35px;
+        border: 1px solid var(--border);
+        border-radius: calc(var(--radius) * 0.8);
+        padding: 5px 10px;
+        background: transparent;
+      }
+      button {
+        justify-content: center;
+        white-space: nowrap;
+        touch-action: none;
+        user-select: none;
+      }
+      select {
+        min-width: 0;
+        max-width: 100%;
+        text-overflow: ellipsis;
+      }
+      option {
+        color: CanvasText;
+        background: Canvas;
+      }
+      button:hover,
+      select:hover,
+      #offer,
+      #demo {
+        background: var(--secondary);
+      }
+      button:focus-visible,
+      select:focus-visible {
+        outline: 2px solid var(--ring);
+        outline-offset: 1px;
+      }
+      #keys {
+        gap: 4px;
+      }
+      #keys button {
+        min-width: 36px;
+        padding: 4px 8px;
+      }
+      #keys button[data-key='OK'] {
+        font-weight: 650;
+      }
+      #keys button.lit,
+      button:active,
+      #demo[aria-pressed='true'] {
+        background: var(--foreground);
+        color: var(--background);
+      }
+      #guide {
+        color: var(--muted-foreground);
+        margin: 9px 0 0;
+        font-size: 13px;
+      }
+      svg {
+        display: block;
+        width: 16px;
+        height: 16px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.8;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      #demo svg {
+        fill: currentColor;
+      }
+      @media (max-width: 840px) {
+        #demo {
+          display: none;
+        }
+      }
+      @media (max-width: 670px) {
+        #keys,
+        .row {
+          width: 100%;
+          justify-content: space-between;
+        }
+      }
+      @media (max-width: 450px) {
+        #keys button {
+          min-width: 28px;
+          padding: 4px 6px;
+        }
+        .backword {
+          display: none;
+        }
+        #guide {
+          font-size: 12px;
+        }
+      }
+      /* <!-- desktop --> */
+      :root {
+        color-scheme: dark;
+        --background: #0e1013;
+        --foreground: #e9edf0;
+        --muted-foreground: #9da5ad;
+        --border: #343a42;
+        --secondary: #242b31;
+        --ring: #f4c479;
+        --radius: 10px;
+        --font-sans: system-ui, sans-serif;
+      }
+      body {
+        background: var(--background);
+        padding: 16px;
+      }
+      #stage {
+        margin: auto;
+        max-width: max(740px, calc((100vh - 120px) * 16 / 9));
+      }
+      #keys button {
+        min-width: 42px;
+        min-height: 38px;
+      }
+      @media (max-width: 840px) {
+        body {
+          padding: 8px;
+        }
+        #keys button {
+          min-width: 30px;
+        }
+      }
+      /* <!-- end desktop --> */
+    </style>
+  </head>
+  <body>
+    <main id="stage">
+      <div id="screen">
+        <iframe id="tv" title="BlackPearl for Samsung TV, interactive preview"></iframe>
+      </div>
+      <div id="strip">
+        <div class="row">
+          <select id="jump" title="Jump to a screen" aria-label="Jump to a screen">
+            <optgroup label="My Camera">
+              <option>Camera roll</option>
+              <option>Select folders</option>
+              <option>Slideshow settings</option>
+              <option>Slideshow</option>
+              <option>My Camera</option>
+            </optgroup>
+            <optgroup label="Library">
+              <option>Home</option>
+              <option>Films</option>
+              <option>Shows</option>
+              <option>Anime</option>
+              <option>Queues</option>
+              <option>Mystery pick</option>
+              <option>Search</option>
+              <option>Settings</option>
+              <option>Themes</option>
+            </optgroup>
+            <optgroup label="Browsing">
+              <option>Details</option>
+              <option>More films</option>
+              <option>Series</option>
+              <option>Seasons</option>
+              <option>Episodes</option>
+              <option>All unwatched</option>
+              <option>Queue</option>
+            </optgroup>
+            <optgroup label="Playback">
+              <option>Player</option>
+              <option>Audio</option>
+              <option>Subtitles</option>
+              <option>Quality</option>
+              <option>Up next</option>
+            </optgroup>
+            <optgroup label="Controls and setup">
+              <option>Controls</option>
+              <option>Change address</option>
+              <option>Setup</option>
+              <option>Pairing code</option>
+            </optgroup>
+          </select>
+          <button
+            id="demo"
+            type="button"
+            aria-pressed="false"
+            title="Preview the transitions. Press any arrow to take over."
+          >
+            <svg viewBox="0 0 24 24"><path d="M6 4l13 8L6 20Z" /></svg><span>Play demo</span>
+          </button>
+          <button id="offer" title="Play the last two seconds and show the next episode offer">
+            <svg viewBox="0 0 24 24"><path d="M5 4v16l12-8zM19 4v16" /></svg>Show up next
+          </button>
+          <button id="expand" title="Full screen" aria-label="Full screen">
+            <svg viewBox="0 0 24 24"><path d="M9 4H4v5M15 4h5v5M4 15v5h5M15 20h5v-5" /></svg>
+          </button>
+        </div>
+        <div id="keys" aria-label="TV remote">
+          <button data-key="Back" title="Back (Esc)" aria-label="Back">
+            <svg viewBox="0 0 24 24"><path d="M9 5l-6 6 6 6M4 11h10a6 6 0 0 1 6 6v2" /></svg
+            ><span class="backword">Back</span>
+          </button>
+          <button data-key="Left" aria-label="Left" title="Left">
+            <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" /></svg>
+          </button>
+          <button data-key="Up" aria-label="Up" title="Up">
+            <svg viewBox="0 0 24 24"><path d="M5 15l7-7 7 7" /></svg>
+          </button>
+          <button data-key="OK" title="Select (Enter)">OK</button>
+          <button data-key="Down" aria-label="Down" title="Down">
+            <svg viewBox="0 0 24 24"><path d="M5 9l7 7 7-7" /></svg>
+          </button>
+          <button data-key="Right" aria-label="Right" title="Right">
+            <svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" /></svg>
+          </button>
+          <button data-key="Toggle" aria-label="Play or pause" title="Play or pause">
+            <svg viewBox="0 0 24 24"><path d="M3 5l9 7-9 7V5ZM16 5v14M21 5v14" /></svg>
+          </button>
+        </div>
+      </div>
+      <p id="guide"></p>
+    </main>
+    <script>
+      const el = (id) => document.getElementById(id),
+        frame = el('tv'),
+        area = el('screen'),
+        jump = el('jump');
+      let where = 'Home';
+      function size() {
+        const w = area.clientWidth,
+          h = area.clientHeight,
+          k = Math.min(w / 1920, h / 1080);
+        frame.style.transform =
+          'translate(' + (w - 1920 * k) / 2 + 'px,' + (h - 1080 * k) / 2 + 'px) scale(' + k + ')';
+      }
+      new ResizeObserver(size).observe(area);
+      size();
+      const app = () => frame.contentWindow.TvReview;
+      window.updateScene = ({ key: screen, holdActions = false, holdTop = false }) => {
+        where = screen;
+        jump.value = screen;
+        const playback = ['Player', 'Audio', 'Quality', 'Subtitles', 'Up next'].includes(screen);
+        const offer = el('offer');
+        offer.textContent = playback ? 'Show up next' : screen === 'Home' ? 'Controls' : 'Try on Home';
+        offer.title = playback
+          ? 'Start two seconds before the episode ends'
+          : screen === 'Home'
+            ? 'Return to Controls'
+            : 'Go to the last shelf on Home';
+        offer.onclick = () => visit(playback ? 'Ending' : screen === 'Home' ? 'Controls' : 'Last shelf');
+        el('guide').textContent = playback
+          ? 'Press ↑ to seek. Tap ← or → for 10 seconds, or hold and release to jump. Press ↓ for controls.'
+          : screen === 'Change address'
+            ? 'Back to Settings discards your edits. Reconnect is simulated in this preview.'
+            : screen === 'Home'
+              ? holdTop
+                ? 'Hold ↑ until the bar fills to glide to the top. Tap ↑ to move up one shelf.'
+                : 'Jump to top is off. Use ↑ to move up one shelf at a time.'
+              : screen === 'Controls' || screen === 'Settings' || screen === 'Themes'
+                ? holdTop
+                  ? 'Choose Try on Home, then hold ↑ to jump from the last shelf to the top.'
+                  : 'Select Jump to top with OK, then choose Try on Home to test it from the last shelf.'
+                : holdActions
+                  ? 'Tap arrows to move. Hold Right to select or Left to go back. OK and Back work too.'
+                  : 'Tap arrows to move. Use OK to select and Back to go back.';
+        if (['My Camera', 'Camera roll', 'Select folders', 'Slideshow settings', 'Slideshow'].includes(screen)) {
+          offer.textContent = screen === 'Slideshow' ? 'Camera roll' : 'Try slideshow';
+          offer.title =
+            screen === 'Slideshow' ? 'Back to the gallery' : 'Start a mixed slideshow from two folders';
+          offer.onclick = () => visit(screen === 'Slideshow' ? 'Camera roll' : 'Slideshow');
+          el('guide').textContent =
+            screen === 'Slideshow'
+              ? '← Previous　→ Next　↓ Pause or play　↑ Back to gallery'
+              : screen === 'Slideshow settings'
+                ? 'Hold → to open or save. Use ↑ and ↓ to choose. Hold ← to cancel.'
+                : 'Tap arrows to move. Hold → to select and ← to go back. Slideshow includes subfolders.';
+        }
+      };
+      const focusTV = () => frame.contentWindow.focus();
+      function visit(to) {
+        app()?.go(to);
+        focusTV();
+      }
+      jump.onchange = () => visit(jump.value);
+      const keys = el('keys');
+      const along = (key) => key === 'Left' || key === 'Right' || key === 'Up';
+      keys.onpointerdown = (e) => {
+        e.preventDefault();
+        const dir = e.target.closest('button')?.dataset.key;
+        if (!app() || !dir) return;
+        focusTV();
+        if (along(dir)) {
+          const btn = e.target.closest('button');
+          btn.setPointerCapture(e.pointerId);
+          app().press(dir);
+        }
+      };
+      keys.onpointerup = (e) => {
+        const dir = e.target.closest('button')?.dataset.key;
+        if (along(dir)) app()?.release(dir);
+      };
+      keys.onpointercancel = () => app()?.cancel();
+      keys.onclick = (e) => {
+        const dir = e.target.closest('button')?.dataset.key;
+        if (!dir || !app() || (along(dir) && e.detail)) return;
+        focusTV();
+        app().input(dir);
+      };
+      document.addEventListener('keydown', (e) => {
+        if (e.target.closest('select,input,button')) return;
+        const dir = {
+          ArrowUp: 'Up',
+          ArrowDown: 'Down',
+          ArrowLeft: 'Left',
+          ArrowRight: 'Right',
+          Enter: 'OK',
+          Escape: 'Back',
+          Backspace: 'Back',
+          ' ': 'Toggle'
+        }[e.key];
+        if (dir && app()) {
+          e.preventDefault();
+          if (along(dir)) {
+            if (!e.repeat) app().press(dir);
+          } else {
+            app().cancel();
+            app().input(dir);
+          }
+        }
+      });
+      document.addEventListener('keyup', (e) => {
+        if (e.key === 'ArrowRight' || e.key === 'ArrowLeft' || e.key === 'ArrowUp') app()?.release(e.key.slice(5));
+      });
+      window.addEventListener('blur', () => app()?.cancel());
+      el('expand').onclick = async () => {
+        try {
+          await area.requestFullscreen();
+          focusTV();
+        } catch {
+          el('guide').textContent = 'Use the desktop file for full screen.';
+        }
+      };
+      document.addEventListener('fullscreenchange', size);
+      const demo = el('demo');
+      let timer = 0,
+        lightTimer = 0;
+      function stopDemo() {
+        if (!timer) return;
+        clearTimeout(timer);
+        clearTimeout(lightTimer);
+        app()?.cancel();
+        timer = 0;
+        keys.querySelector('.lit')?.classList.remove('lit');
+        demo.setAttribute('aria-pressed', 'false');
+        demo.querySelector('span').textContent = 'Play demo';
+        demo.querySelector('path').setAttribute('d', 'M6 4l13 8L6 20Z');
+      }
+      function interrupt(e) {
+        if (!demo.contains(e.target)) stopDemo();
+      }
+      document.addEventListener('pointerdown', interrupt, true);
+      document.addEventListener('keydown', interrupt, true);
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) stopDemo();
+      });
+      demo.onclick = () => {
+        if (timer) {
+          stopDemo();
+          focusTV();
+          return;
+        }
+        if (!app()) return;
+        demo.setAttribute('aria-pressed', 'true');
+        demo.querySelector('span').textContent = 'Stop demo';
+        demo.querySelector('path').setAttribute('d', 'M5 5h14v14H5Z');
+        const camera = ['My Camera', 'Camera roll', 'Select folders', 'Slideshow settings', 'Slideshow'].includes(
+          where
+        );
+        visit(camera ? 'Select folders' : 'Series');
+        const steps = camera
+          ? [
+              [350, 'Right', 850],
+              [250, 'Right'],
+              [250, 'Right', 850],
+              [400, 'Up'],
+              [300, 'Right'],
+              [300, 'Right'],
+              [300, 'Right'],
+              [300, 'Right', 850],
+              [1100, 'Right'],
+              [950, 'Right'],
+              [1100, 'Down'],
+              [1300, 'Down'],
+              [500, null]
+            ]
+          : [
+              [1000, 'Down'],
+              [850, 'Right'],
+              [530, 'OK'],
+              [830, 'Right'],
+              [520, 'OK'],
+              [1100, 'Left'],
+              [650, 'Up'],
+              [390, 'Up'],
+              [490, 'Right'],
+              [1100, 'Down'],
+              [730, 'Down'],
+              [730, 'Up'],
+              [800, 'OK'],
+              [750, null]
+            ];
+        function schedule() {
+          const [delay, key, hold] = steps.shift();
+          timer = setTimeout(() => {
+            if (!key) return stopDemo();
+            const btn = keys.querySelector('[data-key="' + key + '"]');
+            btn.classList.add('lit');
+            lightTimer = setTimeout(() => btn.classList.remove('lit'), hold || 190);
+            if (hold) {
+              app().press(key);
+              timer = setTimeout(() => {
+                app().release(key);
+                schedule();
+              }, hold);
+            } else {
+              app().input(key);
+              schedule();
+            }
+          }, delay);
+        }
+        schedule();
+      };
+      frame.onload = () => {
+        size();
+        frame.contentDocument.addEventListener(
+          'keydown',
+          (event) => {
+            if (event.isTrusted) stopDemo();
+          },
+          true
+        );
+        frame.contentDocument.addEventListener('pointerdown', stopDemo, true);
+        frame.contentDocument.addEventListener('wheel', stopDemo, true);
+      };
+      frame.srcdoc = PLACEHOLDER;
+    </script>
+  </body>
+</html>

@@ -117,6 +117,8 @@ export class Player {
   private nextTimer = 0;
   private failure?: (err: Error) => void;
   private showing: ReturnType<typeof cues> = [];
+  cameraEnded?: () => void;
+  cameraFailed?: () => void;
   private hasFrame = false;
   private audioHint: Message = {};
   private subtitleHint: Message = {};
@@ -139,6 +141,7 @@ export class Player {
     };
     video.onended = () => {
       if (!this.hasFrame) return;
+      if (this.cameraEnded) return this.cameraEnded();
       this.progress(true, true);
       if (this.loop === 2) {
         this.seek(0);
@@ -161,9 +164,13 @@ export class Player {
     };
   }
   prepare(item?: Message) {
-    if (!this.link.streamV1 || this.warm?.id === item?.id) return;
+    const camera = item?.level === 'video';
+    if (!this.link.streamV1 || (this.warm?.id === item?.id && !(camera && this.warm?.expiresSoon))) return;
     this.warm?.close();
-    this.warm = item?.playable && !this.active ? new Preparation(this.link, this.video, item.id) : undefined;
+    this.warm =
+      item && (camera || (item.playable && !this.active))
+        ? new Preparation(this.link, this.video, item.id, camera)
+        : undefined;
   }
   get active() {
     return !!this.stream || this.loading;
@@ -218,7 +225,7 @@ export class Player {
     };
   }
   progress(ended = false, final = false) {
-    if (!this.stream || !this.hasFrame) return;
+    if (this.cameraEnded || !this.stream || !this.hasFrame) return;
     this.lastSave = Date.now();
     this.link.send({
       type: 'progress',
@@ -282,8 +289,8 @@ export class Player {
     this.warm = undefined;
     const token = prepared?.take();
     this.progress(false, this.stream?.id !== item.id);
-    // A matching preparation already owns the paused element.
-    if (!prepared?.direct) this.detach();
+    // Only a full direct preparation already owns the paused element.
+    if (!prepared?.direct || prepared.dataOnly) this.detach();
     this.claimed = prepared;
     this.loading = true;
     this.changed();
@@ -348,7 +355,11 @@ export class Player {
           const failed = () => {
             if (g !== this.generation) return;
             if (this.failure) this.failure(Error('Direct playback failed'));
-            else if (this.hasFrame) void retry().catch((e) => this.notify(e.message));
+            else if (this.hasFrame)
+              void retry().catch((e) => {
+                if (e.message !== playbackReplaced && this.cameraFailed) this.cameraFailed();
+                else this.notify(e.message);
+              });
           };
           this.video.onerror = failed;
           void direct.play(paused).catch(failed);
@@ -372,7 +383,8 @@ export class Player {
           else {
             this.progress();
             this.stop(false);
-            this.notify(msg);
+            if (this.cameraFailed) this.cameraFailed();
+            else this.notify(msg);
           }
         });
         hls.on(Hls.Events.MANIFEST_PARSED, () => {
