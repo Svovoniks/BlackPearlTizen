@@ -92,8 +92,13 @@ let pages: Page[] = [home()];
 const page = () => pages[pages.length - 1];
 const nav = ['Home', 'Films', 'Shows', 'Anime', 'Queues', 'Mystery pick', 'Search', 'Settings'];
 const onRail = () => !!document.activeElement?.closest('nav');
+const cameraGallery = () => tab === 'My Camera' && phase === 'online' && !viewer && !player?.active && !sheet;
 function openRail() {
   remember();
+  if (preparing) {
+    cancelSlides();
+    draw();
+  }
   focus('nav-' + tab);
 }
 const themes = ['Amber', 'Lagoon', 'Iris', 'Rose', 'Glacier'];
@@ -668,6 +673,14 @@ async function hideContinue(e: Message) {
 async function play(e: Message, position?: number) {
   if (!player) throw Error('No connection to the library.');
   remember();
+  // A phone can request a movie while a gallery menu or recursive scan is open.
+  // Invalidate the scan before the first await, even if the watch reply is delayed.
+  if (tab === 'My Camera') {
+    arrows.cancel();
+    cancelSlides();
+    if (cameraMenu >= 0) page().focus = 'slide-' + cameraMenu;
+    cameraMenu = -1;
+  }
   await player.open(e, position);
 }
 // Autoplay, Next and changing streams can start long after the input timer expired.
@@ -706,14 +719,16 @@ function leaveTimeline() {
 }
 function back() {
   if (viewer) return closeViewer();
-  if (cameraMenu >= 0) return menuFor(-1);
-  if (tab === 'My Camera' && cameraSettings && !onRail()) {
-    cameraSettings = false;
-    return draw('camera-settings');
-  }
-  if (tab === 'My Camera' && selecting && !onRail()) {
-    selecting = false;
-    return draw('camera-select');
+  if (cameraGallery() && !onRail()) {
+    if (cameraMenu >= 0) return menuFor(-1);
+    if (cameraSettings) {
+      cameraSettings = false;
+      return draw('camera-settings');
+    }
+    if (selecting) {
+      selecting = false;
+      return draw('camera-select');
+    }
   }
   if (sheet) {
     const prior = sheet;
@@ -776,7 +791,7 @@ function input(key: string) {
     return viewer.reveal();
   }
   const description = document.activeElement as HTMLElement;
-  if (cameraMenu >= 0) {
+  if (cameraMenu >= 0 && cameraGallery()) {
     if (key === 'OK') description.click();
     else if (key === 'Left' || key === 'Right') {
       const next = cameraMenu + (key === 'Left' ? -1 : 1);
@@ -918,7 +933,7 @@ document.addEventListener('keydown', (e) => {
   if (upInLibrary && e.repeat) return;
   // My Camera has its own labelled four-arrow controls. The gallery and
   // dropdowns need Select and Back even on a remote without dedicated keys.
-  const inCamera = tab === 'My Camera' && phase === 'online' && !onRail() && !viewer;
+  const inCamera = cameraGallery() && !onRail();
   if (viewer && e.repeat && (key === 'Down' || key === 'Up')) return;
   if (
     (horizontal && (holdActions || inCamera)) ||
@@ -940,7 +955,7 @@ document.addEventListener('keydown', (e) => {
 });
 document.addEventListener('pointerdown', (event) => {
   lastInput = Date.now();
-  if (cameraMenu >= 0 && !(event.target as Element).closest('.slide-picker')) menuFor(-1);
+  if (cameraMenu >= 0 && cameraGallery() && !(event.target as Element).closest('.slide-picker')) menuFor(-1);
   if (viewer) viewer.reveal();
   else if (player?.active) reveal();
 });
@@ -1945,11 +1960,13 @@ function menuFor(index: number) {
   cameraMenu = index;
   draw(index < 0 ? 'slide-' + previous : 'slide-value-' + choices[index]);
 }
+function cancelSlides() {
+  if (!preparing) return;
+  loadId++;
+  preparing = false;
+}
 function pickFolder(id: string, title: string) {
-  if (preparing) {
-    loadId++;
-    preparing = false;
-  }
+  cancelSlides();
   if (picked.has(id)) picked.delete(id);
   else picked.set(id, title);
   draw();
@@ -1959,7 +1976,7 @@ function cameraRoots(): string[] {
   return p.filters.folder ? [p.filters.folder] : p.items.filter((e) => e.level === 'folder').map((e) => e.id);
 }
 async function startSlides() {
-  if (!link || viewer || busy || preparing) return;
+  if (!link || !cameraGallery() || busy || preparing) return;
   if (!link.cameraFolders) return openViewer();
   const folders = picked.size ? [...picked.keys()] : cameraRoots();
   const id = ++loadId;
@@ -1967,7 +1984,7 @@ async function startSlides() {
   draw();
   try {
     const files = await cameraFiles(link, { folders }, () => id === loadId);
-    if (!files) return;
+    if (!files || id !== loadId || !cameraGallery()) return;
     if (!files.length) return toast('No photos or videos found in these folders or their subfolders.');
     openViewer(undefined, files);
   } catch (e) {
@@ -1980,13 +1997,10 @@ async function startSlides() {
   }
 }
 function openViewer(selected?: Message, files = page().items) {
-  if (!link || !player || viewer) return;
+  if (!link || !player || !cameraGallery()) return;
   remember();
   cameraMenu = -1;
-  if (preparing && selected) {
-    loadId++;
-    preparing = false;
-  }
+  if (selected) cancelSlides();
   viewer = new CameraShow(
     files,
     selected,
@@ -2113,10 +2127,7 @@ function Camera({ p }: { p: Page }) {
             <button
               data-focus="camera-clear"
               onClick={() => {
-                if (preparing) {
-                  loadId++;
-                  preparing = false;
-                }
+                cancelSlides();
                 picked.clear();
                 draw('camera-select');
               }}

@@ -614,6 +614,8 @@ function arrow(type, key) {
   target.dispatchEvent(new KeyboardEvent(type, { keyCode, key: 'Arrow' + key, cancelable: true, bubbles: true }));
 }
 window.TvReview = {
+  host,
+  command,
   go,
   scene,
   input: remote,

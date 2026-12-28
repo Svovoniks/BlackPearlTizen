@@ -66,8 +66,11 @@ test('offline TV preview supports the remote, menus and a mixed slideshow', asyn
   await f.getByText('Play', { exact: true }).waitFor();
   const pausedAt = await video.evaluate((v) => {
     // Inspect the first animated frame, before the new photo covers the clip.
-    document.addEventListener('animationstart', (event) => {
+    document.addEventListener('animationstart', function sampleVideoTransition(event) {
       if (event.animationName !== 'slide-in' || !event.target.matches('.camera-viewer img')) return;
+      // The next photo-to-photo transition has no canvas. Keep this first sample
+      // even if the test driver reads it more than one photo interval later.
+      document.removeEventListener('animationstart', sampleVideoTransition);
       const old = document.querySelector('canvas.camera-held-frame');
       const pixels = old?.getContext('2d').getImageData(old.width / 2, old.height / 2, 1, 1).data;
       v.dataset.overlap = String(!!pixels && pixels[0] + pixels[1] + pixels[2] > 0);
@@ -318,4 +321,68 @@ test('Down from each camera header button visits the open settings before select
   await byId('slide-0').waitFor();
   assert.equal(await header.count(), 4);
   await checkRow();
+});
+
+test('phone movies and leaving My Camera take priority over a pending slideshow', async (t) => {
+  const browser = await chromium.launch(process.env.CHROME_CHANNEL ? { channel: process.env.CHROME_CHANNEL } : {});
+  t.after(() => browser.close());
+  const p = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  p.setDefaultTimeout(4500);
+  await p.goto(pathToFileURL(resolve(process.env.TV_PREVIEW || 'artifacts/BlackPearl-TV-Test.html')).href);
+  const f = p.frames()[1];
+  await f.locator('main, .camera-viewer').first().waitFor();
+  const visit = (label) => p.locator('#jump').selectOption({ label });
+  const phoneMovie = (request) =>
+    f.evaluate(
+      (request) =>
+        window.TvReview.command({
+          action: 'play',
+          value: { id: 'a0' },
+          controller: 'phone',
+          request
+        }),
+      request
+    );
+  await t.test('a hidden dropdown cannot consume movie keys or Back', async () => {
+    await visit('Slideshow settings');
+    await f.locator('[data-focus=camera-select]').click();
+    await f.locator('[data-focus=slide-0]').click();
+    await f.locator('.slide-menu').waitFor();
+    await phoneMovie(1);
+    await f.locator('.toggle:focus').waitFor();
+    await p.keyboard.press('ArrowUp');
+    await f.locator('.timeline:focus').waitFor();
+    await p.keyboard.press('ArrowDown');
+    await f.evaluate(() => window.TvReview.input('Pause'));
+    await f.locator('.toggle[aria-label="Play"]').waitFor();
+    await f.evaluate(() => window.TvReview.input('Back'));
+    await f.locator('[data-focus=slide-0]:focus').waitFor();
+    assert.equal(await f.locator('.slide-menu').count(), 0);
+  });
+
+  // Delay only recursive listings, allowing the gallery itself to load normally.
+  await f.evaluate(() => {
+    const { host } = window.TvReview;
+    const ask = host.ask.bind(host);
+    host.ask = async (type, fields) => {
+      if (type === 'camera' && fields.folders) await new Promise((resolve) => (window.finishListing = resolve));
+      return ask(type, fields);
+    };
+  });
+  for (const movie of [true, false]) {
+    await t.test(movie ? 'a phone movie supersedes a scan' : 'holding Left leaves a root scan', async () => {
+      await visit('My Camera');
+      await f.locator('[data-focus=camera-start]').click();
+      await f.waitForFunction(() => !!window.finishListing);
+      if (movie) await phoneMovie(2);
+      else await p.keyboard.press('ArrowLeft', { delay: 850 });
+      await f.evaluate(async () => {
+        window.finishListing();
+        delete window.finishListing;
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      assert.equal(await f.locator('.camera-viewer').count(), 0);
+      await f.locator(movie ? '.dock' : 'nav :focus').waitFor();
+    });
+  }
 });
