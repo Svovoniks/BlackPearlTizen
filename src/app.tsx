@@ -2,7 +2,7 @@ import { render } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import QRCode from 'qrcode';
 import { Link, type Message } from './link';
-import { Player, nextDelaySeconds, time, trackName } from './player';
+import { Player, nextDelaySeconds, playbackReplaced, time, trackName } from './player';
 import { Timeline } from './timeline';
 import { addressOf, manageScreenSaver, newCode, readPair, registerKeys, savePair, type Pair } from './platform';
 import { arrowShortcuts, focus, focusBelow, move, keyNames } from './navigation';
@@ -112,6 +112,9 @@ function preferences() {
 }
 const err = (e: unknown) => (e as Error).message || 'Try again.';
 function toast(text: string) {
+  // A superseded command still gets an error reply on the phone. Stopping
+  // or changing videos intentionally needs no warning over the new view.
+  if (text === playbackReplaced) return;
   notice = text;
   clearTimeout(toastTimer);
   toastTimer = window.setTimeout(() => {
@@ -241,9 +244,14 @@ function connect() {
 }
 
 let wasActive = false;
+let restoreControl: string | undefined;
 function changed() {
   const active = !!player?.active;
-  if (player?.loading || !active) priorControl = null;
+  if (!active) priorControl = restoreControl = undefined;
+  // Seeking outside the buffered range creates a new stream and briefly
+  // replaces the entire dock. Restore the remote's position when it returns.
+  if (player?.loading && document.activeElement?.closest('.dock'))
+    restoreControl = (document.activeElement as HTMLElement).dataset.focus;
   if (active !== wasActive) {
     wasActive = active;
     sheet = '';
@@ -259,6 +267,11 @@ function changed() {
     fadingControls = false;
     sheet = '';
     return draw('play-next');
+  }
+  if (restoreControl && active && !player?.loading) {
+    const id = restoreControl;
+    restoreControl = undefined;
+    return draw(id);
   }
   draw();
 }
@@ -305,6 +318,7 @@ async function command(m: Message) {
     const v = m.value;
     if (m.action === 'key') input(v);
     else if (m.action === 'play') await play(v, v.positionMs);
+    else if (m.action === 'stop' && player.active) player.stop();
     else if (m.action === 'search') {
       if (player.active) throw Error('Stop playback to search.');
       navigate('Search', String(v).slice(0, 100));
@@ -316,17 +330,14 @@ async function command(m: Message) {
           await player.toggle();
           break;
         case 'seek':
-          player.seek(+v);
+          await player.seekTo(+v);
           break;
         case 'skip':
-          player.seek(player.position + Number(v));
+          await player.seekTo(player.position + Number(v));
           break;
         case 'previous':
         case 'next':
           await player.step(m.action === 'previous');
-          break;
-        case 'stop':
-          player.stop();
           break;
         case 'loop':
           player.loop = (player.loop + 1) % 3;
@@ -613,7 +624,7 @@ async function hideContinue(e: Message) {
 async function play(e: Message, position?: number) {
   if (!player) throw Error('No connection to the library.');
   remember();
-  await player.open(e, position ?? e.positionMs);
+  await player.open(e, position);
 }
 // Autoplay, Next and changing streams can start long after the input timer expired.
 // Give visible controls a fresh timeout without showing them on every rebuffer.
@@ -644,10 +655,9 @@ function reveal() {
   }, 4640);
   draw();
 }
-let priorControl: HTMLElement | null = null;
+let priorControl: string | undefined;
 function leaveTimeline() {
-  if (priorControl?.isConnected && !priorControl.matches(':disabled')) priorControl.focus();
-  else focus('toggle');
+  focus(priorControl || 'toggle');
   reveal();
 }
 function back() {
@@ -736,7 +746,10 @@ function input(key: string) {
       p.stop();
       return;
     }
-    if (p.loading) return;
+    if (p.loading) {
+      if (key === 'OK' && description.closest('.loading')) back();
+      return;
+    }
     if (!sheet) {
       if (description.matches('.timeline')) {
         if (key === 'Down' || key === 'OK') return leaveTimeline();
@@ -748,11 +761,11 @@ function input(key: string) {
         if (key === 'Left' || key === 'Right') return p.seek(p.position + (key === 'Left' ? -10000 : 10000));
       }
       if (key === 'Up' && (!visible || description.closest('.transport'))) {
-        priorControl = visible ? description : null;
+        priorControl = visible ? description.dataset.focus : undefined;
         return focus('timeline');
       }
       if (description.closest('.up-next') && key === 'Down') {
-        priorControl = null;
+        priorControl = undefined;
         return focus('timeline');
       }
     }
@@ -1815,6 +1828,10 @@ function Browse({ p }: { p: Page }) {
           <p>{p.error}</p>
           <button onClick={() => void load()}>Retry</button>
         </>
+      ) : p.filters.home && tab === 'Mystery pick' ? (
+        <div class="draw-page">
+          <Mystery p={p} />
+        </div>
       ) : !p.items.length ? (
         <p>
           {search
@@ -1824,13 +1841,7 @@ function Browse({ p }: { p: Page }) {
             : 'No titles here yet.'}
         </p>
       ) : p.filters.home ? (
-        tab === 'Mystery pick' ? (
-          <div class="draw-page">
-            <Mystery p={p} />
-          </div>
-        ) : (
-          <Home p={p} />
-        )
+        <Home p={p} />
       ) : (
         <>
           <Cards items={p.items} />
@@ -1892,9 +1903,14 @@ function Playback({ p }: { p: Player }) {
   const names: Record<string, string> = { audio: 'Audio', subtitle: 'Subtitles', quality: 'Quality' };
   const options: Message[] =
     sheet === 'quality'
-      ? s.qualities.filter((x: string) => x !== 'original').map((x: string) => ({ index: x, title: x }))
+      ? [
+          ...(p.requestedQuality ? [{ index: 'auto', title: 'Auto' }] : []),
+          ...s.qualities
+            .filter((x: string) => x !== 'original' && x !== 'auto')
+            .map((x: string) => ({ index: x, title: x }))
+        ]
       : [...(sheet === 'subtitle' ? [{ index: -1, title: 'Off' }] : []), ...(s[sheet + 'Tracks'] || [])];
-  const active = sheet === 'quality' ? s.quality : (s[sheet + 'Track'] ?? -1);
+  const active = sheet === 'quality' ? (p.requestedQuality ?? s.quality) : (s[sheet + 'Track'] ?? -1);
   const show = (k: string) => {
     sheet = sheet === k ? '' : k;
     draw(sheet ? 'option' : k);
@@ -1920,10 +1936,21 @@ function Playback({ p }: { p: Player }) {
           {p.countdown > 0 && <UpNext p={p} />}
           <Timeline key={s.streamId} p={p} reveal={reveal} />
           <div class="transport">
-            <button class="round" disabled={!s.previous} aria-label="Previous" onClick={() => run(p.step(true))}>
+            <button
+              class="round"
+              data-focus="previous"
+              disabled={!s.previous}
+              aria-label="Previous"
+              onClick={() => run(p.step(true))}
+            >
               <Icon name="previous" />
             </button>
-            <button class="round skip" aria-label="Back 10 seconds" onClick={() => p.seek(p.position - 10000)}>
+            <button
+              class="round skip"
+              data-focus="rewind"
+              aria-label="Back 10 seconds"
+              onClick={() => p.seek(p.position - 10000)}
+            >
               <Icon name="restart" />
               <span>10</span>
             </button>
@@ -1938,13 +1965,20 @@ function Playback({ p }: { p: Player }) {
             </button>
             <button
               class="round skip forward"
+              data-focus="forward"
               aria-label="Forward 10 seconds"
               onClick={() => p.seek(p.position + 10000)}
             >
               <Icon name="restart" />
               <span>10</span>
             </button>
-            <button class="round" disabled={!p.next} aria-label="Next" onClick={() => run(p.step(false))}>
+            <button
+              class="round"
+              data-focus="next"
+              disabled={!p.next}
+              aria-label="Next"
+              onClick={() => run(p.step(false))}
+            >
               <Icon name="next" />
             </button>
             <div class="spacer" />
@@ -1972,7 +2006,7 @@ function Playback({ p }: { p: Player }) {
               <Icon name="loop" />
               {['Off', 'All', 'One'][p.loop]}
             </button>
-            <button class="round" aria-label="Stop" onClick={() => p.stop()}>
+            <button class="round" data-focus="stop" aria-label="Stop" onClick={() => p.stop()}>
               <Icon name="stop" />
             </button>
           </div>

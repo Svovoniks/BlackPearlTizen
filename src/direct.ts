@@ -114,6 +114,7 @@ async function* fragments(packets: Packets, signal: AbortSignal) {
       }
     })
   });
+  let keyframe = -1;
   let mime = '',
     size = 0;
   let add: (p: EncodedPacket) => Promise<void>;
@@ -126,7 +127,7 @@ async function* fragments(packets: Packets, signal: AbortSignal) {
     }
     size = 0;
     complete = false;
-    return { mime, data: data.buffer };
+    return { mime, data: data.buffer, keyframe };
   }
   for await (const { track, packet } of packets) {
     if (signal.aborted) return;
@@ -150,6 +151,7 @@ async function* fragments(packets: Packets, signal: AbortSignal) {
     if ((size += packet.byteLength) > limit) throw Error('Keyframes too far apart');
     await add!(packet);
     if (complete) yield flush();
+    if (track.isVideoTrack() && packet.type === 'key') keyframe = packet.timestamp;
   }
   if (!mime) throw Error('Empty track');
   await output.finalize();
@@ -180,6 +182,7 @@ function update(buffer: SourceBuffer, signal: AbortSignal, action: () => void) {
 }
 
 export class Direct {
+  droppedTrack = false;
   private cancel = new AbortController();
   private input: Input;
   private tracks: Promise<ReturnType<typeof fragments>[]>;
@@ -267,17 +270,44 @@ export class Direct {
     if (signal.aborted) return;
     if (video.error) throw Error('Cannot decode this format');
     const playing = paused ? undefined : video.play();
+    // MSE advances only through the intersection of both tracks until EOS.
+    // If one ends early the other's read-ahead limit can prevent EOS forever.
+    // Release an exhausted track only once playback runs out of its samples.
+    // Seeking back must then reopen the file to restore both tracks.
+    let exhausted: { buffer: SourceBuffer; end: number } | undefined;
+    const releaseEndedTrack = (end: number) => {
+      if (!exhausted || this.droppedTrack || end <= exhausted.end + 1) return;
+      if (video.readyState < 3 && video.currentTime >= exhausted.end - 0.5) {
+        source.removeSourceBuffer(exhausted.buffer);
+        this.droppedTrack = true;
+      }
+    };
     const pumps = tracks.map(async (track, i) => {
       const buffer = buffers[i];
+      const end = () => buffer.buffered.length && buffer.buffered.end(buffer.buffered.length - 1);
+      const boundaries = [-1];
       while (!signal.aborted) {
-        const end = () => buffer.buffered.length && buffer.buffered.end(buffer.buffered.length - 1);
-        while (!signal.aborted && end() > video.currentTime + 12)
+        while (!signal.aborted && end() > video.currentTime + 12) {
+          releaseEndedTrack(end());
           await new Promise((done) => setTimeout(done, 250));
+        }
         if (signal.aborted) break;
         const part = await track.next();
-        if (signal.aborted || part.done) break;
-        if (video.currentTime > 16 && buffer.buffered.length && buffer.buffered.start(0) < video.currentTime - 16)
-          await update(buffer, signal, () => buffer.remove(0, video.currentTime - 12));
+        if (signal.aborted) break;
+        if (part.done) {
+          if (!exhausted) exhausted = { buffer, end: end() };
+          break;
+        }
+        // Removing through the middle of a GOP also removes all its remaining
+        // frames. Cut video just before a keyframe we have already passed.
+        if (i === 0) boundaries.push(part.value.keyframe);
+        let cut = video.currentTime - 12;
+        if (i === 0) {
+          while (boundaries.length > 1 && boundaries[1] <= cut) boundaries.shift();
+          cut = Math.min(cut, boundaries[0] - 0.1);
+        }
+        if (buffer.buffered.length && buffer.buffered.start(0) < cut - 4)
+          await update(buffer, signal, () => buffer.remove(0, cut));
         await update(buffer, signal, () => buffer.appendBuffer(part.value.data));
       }
     });

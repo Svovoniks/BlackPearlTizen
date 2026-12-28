@@ -100,6 +100,7 @@ export function trackName(track: Message) {
 }
 
 export const nextDelaySeconds = 15;
+export const playbackReplaced = 'Playback replaced';
 export class Player {
   stream: Message | null = null;
   loading = false;
@@ -170,6 +171,9 @@ export class Player {
   get paused() {
     return this.video.paused;
   }
+  get requestedQuality() {
+    return this.link.streamV1 ? this.quality : undefined;
+  }
   get position() {
     return Math.round(this.video.currentTime * 1000) || 0;
   }
@@ -235,7 +239,7 @@ export class Player {
     this.cancelNext();
     this.subtitles?.abort();
     this.showing = [];
-    this.failure?.(Error('Playback replaced'));
+    this.failure?.(Error(playbackReplaced));
     this.failure = undefined;
     this.video.onerror = null;
     this.claimed?.close();
@@ -297,7 +301,7 @@ export class Player {
         ...this.subtitleHint,
         ...options
       });
-      if (g !== this.generation) throw Error('Playback replaced');
+      if (g !== this.generation) throw Error(playbackReplaced);
       if (s.kind !== 'hls' && (fallback || s.kind !== 'direct'))
         throw Error(s.note || 'The PC needs FFmpeg to play this video on TV.');
       this.stream = s;
@@ -398,7 +402,7 @@ export class Player {
     const s = this.stream,
       item = back ? s?.previous : this.next;
     if (back && (this.position > 3000 || !item)) {
-      this.seek(0);
+      await this.seekTo(0);
       return;
     }
     if (!item || !s) return;
@@ -416,6 +420,9 @@ export class Player {
     else this.video.pause();
   }
   seek(ms: number) {
+    void this.seekTo(ms).catch((e) => this.notify(e.message));
+  }
+  async seekTo(ms: number) {
     if (!this.stream || !Number.isFinite(ms) || this.loading) return;
     this.cancelNext();
     const target = Math.max(0, Math.min(this.stream.durationMs - 100, ms)) / 1000;
@@ -425,15 +432,15 @@ export class Player {
       for (let i = 0; i < ranges.length; i++) {
         if (ranges.start(i) <= target && target < ranges.end(i)) buffered = true;
       }
-      if (!buffered) {
+      if (!buffered || this.direct.droppedTrack) {
         const s = this.stream;
-        void this.open(
+        await this.open(
           s,
           target * 1000,
           { audio: s.audioTrack, subtitle: s.subtitleTrack ?? -1 },
           true,
           this.paused && !this.video.ended
-        ).catch((e) => this.notify(e.message));
+        );
         return;
       }
     }

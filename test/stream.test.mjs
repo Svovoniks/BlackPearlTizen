@@ -35,7 +35,23 @@ test('TV preparation, promotion, resume, seek, cancellation and decoder fallback
     'test.mp4'
   );
   run('-i', 'test.mp4', '-c', 'copy', 'test.mkv');
-  const clips = ['test.mp4', 'test.mkv'].map((name) => readFileSync(join(dir, name)));
+  run('-i', 'test.mp4', '-t', '12', '-i', 'test.mp4', '-map', '0:v', '-map', '1:a', '-c', 'copy', 'short.mkv');
+  run(
+    '-i',
+    'test.mp4',
+    '-c:v',
+    'libx264',
+    '-threads',
+    '2',
+    '-g',
+    '672',
+    '-sc_threshold',
+    '0',
+    '-c:a',
+    'copy',
+    'long.mp4'
+  );
+  const clips = ['test.mp4', 'test.mkv', 'short.mkv', 'long.mp4'].map((name) => readFileSync(join(dir, name)));
   const browser = await chromium.launch({ channel: 'chrome' });
   t.after(() => browser.close());
   const page = await browser.newPage();
@@ -147,5 +163,27 @@ test('TV preparation, promotion, resume, seek, cancellation and decoder fallback
   assert.equal(watches[0].directAvc, true);
   assert.equal(watches[1].directAvc, undefined);
   assert.equal(watches[1].audio, 0);
+  // A 12-second audio track in a 30-second movie used to freeze the clock
+  // before the video pump could append the last fragment and end the stream.
+  await page.evaluate(async () => {
+    messages.length = 0;
+    const video = document.querySelector('video');
+    video.defaultPlaybackRate = video.playbackRate = 5;
+    await player.open({ id: '2', playable: true });
+  });
+  await page.waitForFunction(() => player.position > 16000, null, { timeout: 10000 });
+  assert.equal(await page.evaluate(() => player.stream.kind), 'direct');
+  await page.evaluate(async () => {
+    await player.toggle();
+    await player.seekTo(6000);
+  });
+  await page.waitForFunction(() => !player.loading && player.paused && player.position >= 5900);
+  assert.equal(await page.evaluate(() => messages.filter((m) => m.type === 'watch').length), 2);
+  // A buffer eviction inside a 28-second GOP must not remove the picture
+  // currently being decoded. The audio clock alone would continue to tick.
+  await page.evaluate(() => player.open({ id: '3', playable: true }, 0));
+  await page.waitForFunction(() => player.position >= 24000, null, { timeout: 12000 });
+  assert.ok(await page.evaluate(() => document.querySelector('video').webkitDecodedFrameCount > 480));
+  await page.evaluate(() => player.stop());
   assert.deepEqual(errors, []);
 });
