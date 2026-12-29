@@ -66,7 +66,10 @@ export async function cameraThumbnail(owner: Link, key: string, signal: AbortSig
 export function watchCameraGrid(owner: Link, grid: HTMLElement, items: Message[]) {
   const main = grid.closest('main')!;
   const columns = 5;
-  const tiles = new Map<number, { request: AbortController; url?: string; image?: HTMLImageElement }>();
+  const tiles = new Map<
+    number,
+    { request: AbortController; failed?: boolean; url?: string; image?: HTMLImageElement }
+  >();
   let pending: number[] = [];
   let first = 0,
     end = 0,
@@ -144,10 +147,14 @@ export function watchCameraGrid(owner: Link, grid: HTMLElement, items: Message[]
           attach(i);
         })
         .catch(() => {
-          // Retry a missed speculative read when it comes into view.
-          if (!request.signal.aborted && !visible) {
+          if (request.signal.aborted) return;
+          if (!visible && i >= first && i < end) {
+            // The tile became visible during its speculative read.
             tiles.delete(i);
-            if (i >= first && i < end) pending.unshift(i);
+            pending.unshift(i);
+          } else {
+            // Remember failures so small scrolls don't hammer a bad file.
+            tiles.get(i)!.failed = true;
           }
         })
         .finally(() => {
@@ -178,6 +185,8 @@ export function watchCameraGrid(owner: Link, grid: HTMLElement, items: Message[]
     if (!step) return;
     const y = main.scrollTop - grid.offsetTop - top.offsetTop;
     const start = Math.min(grid.childElementCount, Math.max(0, Math.floor(y / step)) * columns);
+    const oldFirst = first,
+      oldEnd = end;
     if (first !== start) up = start < first;
     first = start;
     end = Math.max(first, Math.min(grid.childElementCount, Math.ceil((y + main.clientHeight) / step) * columns));
@@ -188,6 +197,9 @@ export function watchCameraGrid(owner: Link, grid: HTMLElement, items: Message[]
     pending = [];
     const queue = (i: number) => {
       if (items[i].level === 'folder') return;
+      // Retry once on entering the viewport, including a previous
+      // visible failure that never left the wider prefetch region.
+      if (tiles.get(i)?.failed && i >= first && i < end && (i < oldFirst || i >= oldEnd)) release(i);
       if (tiles.has(i)) attach(i);
       else pending.push(i);
     };

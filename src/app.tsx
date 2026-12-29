@@ -2113,7 +2113,7 @@ function CameraScrollbar() {
   // An arrow after a drag should continue from the newly revealed rows.
   function focusVisibleTile(main: HTMLElement) {
     const prior = document.activeElement;
-    if (prior && main.contains(prior)) {
+    if (prior && main.contains(prior) && !prior.closest('.slide-menu')) {
       const rect = prior.getBoundingClientRect();
       if (rect.top >= 0 && rect.bottom <= main.clientHeight) return;
     }
@@ -2126,6 +2126,17 @@ function CameraScrollbar() {
     }
   }
 
+  function beginScroll(main: HTMLElement) {
+    cancelScroll(main);
+    if (cameraMenu >= 0) {
+      // Dismiss before the document pointer handler can scroll back to
+      // the picker. Keep focus in the grid when the menu disappears.
+      focusVisibleTile(main);
+      cameraMenu = -1;
+      draw();
+    }
+  }
+
   return (
     <div
       ref={track}
@@ -2135,7 +2146,7 @@ function CameraScrollbar() {
         // Fixed overlays don't inherit wheel scrolling from the gallery.
         e.preventDefault();
         const main = e.currentTarget.closest('main')!;
-        cancelScroll(main);
+        beginScroll(main);
         const step =
           e.deltaMode === WheelEvent.DOM_DELTA_PAGE
             ? main.clientHeight
@@ -2151,7 +2162,7 @@ function CameraScrollbar() {
         const bar = e.currentTarget;
         const main = bar.closest('main')!;
         const thumb = bar.firstElementChild!.getBoundingClientRect();
-        cancelScroll(main);
+        beginScroll(main);
         bar.setPointerCapture(e.pointerId);
         if (e.clientY < thumb.top || e.clientY > thumb.bottom) {
           main.scrollTop += (e.clientY < thumb.top ? -1 : 1) * main.clientHeight;
