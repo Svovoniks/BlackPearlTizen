@@ -2072,6 +2072,7 @@ function CameraPicker({ i }: { i: number }) {
               onClick={() => {
                 chooseOption(i, j + 1);
                 menuFor(-1);
+                if (i === gridSort) remember();
               }}
             >
               {value}
@@ -2098,7 +2099,18 @@ function Camera({ p }: { p: Page }) {
         )}
         <h1 class="camera-title">{p.title}</h1>
         <CameraPicker i={gridSort} />
-        <button data-focus="camera-refresh" aria-label="Refresh" onClick={() => void load()}>
+        <button
+          data-focus="camera-refresh"
+          aria-label="Refresh"
+          onClick={() => {
+            // A previous tile may have moved or disappeared. Keep the remote
+            // on the control that requested this refresh.
+            p.focus = 'camera-refresh';
+            p.scroll = 0;
+            p.openedFolder = undefined;
+            void load();
+          }}
+        >
           <Icon name="restart" />
         </button>
         {link?.cameraFolders && (
