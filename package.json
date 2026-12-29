@@ -1,6 +1,6 @@
 {
   "name": "blackpearl-tizen",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "description": "BlackPearl for Samsung Tizen TVs",
   "scripts": {
     "preview": "node tools/preview/build.mjs",

@@ -7,7 +7,7 @@ import { Timeline } from './timeline';
 import { addressOf, manageScreenSaver, newCode, readPair, registerKeys, savePair, type Pair } from './platform';
 import { arrowShortcuts, focus, focusBelow, move, keyNames } from './navigation';
 import { Icon } from './icons';
-import { destination } from './motion';
+import { cancelScroll, destination } from './motion';
 import {
   append,
   category,
@@ -35,7 +35,7 @@ import {
   gridSort,
   gridItems,
   gridFolders,
-  cameraThumbnail
+  watchCameraGrid
 } from './camera';
 import './tv.css';
 
@@ -999,7 +999,7 @@ function Poster({ item, wide = false }: { item: Message; wide?: boolean }) {
   useEffect(() => {
     set('');
     const owner = link;
-    if ((!item.artwork && !item.camera) || !owner) return;
+    if (!item.artwork || !owner) return;
     const main = frame.current?.closest('main');
     // The PC caps the Home shelves. Keep artwork we have visited until we
     // leave Home, so a jump back doesn't fetch and decode each row again.
@@ -1016,10 +1016,8 @@ function Poster({ item, wide = false }: { item: Message; wide?: boolean }) {
     const loadImage = () => {
       if (pending) return;
       const request = (pending = new AbortController());
-      const read = item.camera
-        ? cameraThumbnail(owner, item.camera, request.signal)
-        : owner.media.get('art/' + item.artwork + (wide ? '/1120' : '/360'), request.signal);
-      read
+      owner.media
+        .get('art/' + item.artwork + (wide ? '/1120' : '/360'), request.signal)
         .then((data) => {
           if (request.signal.aborted) return;
           src = URL.createObjectURL(new Blob([data], { type: 'image/jpeg' }));
@@ -1040,7 +1038,7 @@ function Poster({ item, wide = false }: { item: Message; wide?: boolean }) {
             set('');
           }
         },
-        { root: main, rootMargin: item.camera ? '20% 0px' : '65% 0px' }
+        { root: main, rootMargin: '65% 0px' }
       );
       observer.observe(frame.current);
     } else loadImage();
@@ -1048,7 +1046,7 @@ function Poster({ item, wide = false }: { item: Message; wide?: boolean }) {
       observer?.disconnect();
       release();
     };
-  }, [item.artwork, item.camera, link, wide]);
+  }, [item.artwork, link, wide]);
   return (
     <span ref={frame} class="art" style={wide && url ? { '--poster': 'url(' + url + ')' } : undefined}>
       {url ? (
@@ -2084,10 +2082,110 @@ function CameraPicker({ i }: { i: number }) {
     </div>
   );
 }
+// Some TVs suppress native scrollbars. Mirror the gallery scroll position
+// without adding a focus stop between the grid and Show more.
+function CameraScrollbar() {
+  const track = useRef<HTMLDivElement>(null);
+  const grab = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const bar = track.current!;
+    const main = bar.closest('main')!;
+    const thumb = bar.firstElementChild as HTMLElement;
+    const sync = () => {
+      const max = main.scrollHeight - main.clientHeight;
+      bar.hidden = max <= 0;
+      if (bar.hidden) return;
+      const height = Math.max(0.065, main.clientHeight / main.scrollHeight);
+      thumb.style.height = height * 100 + '%';
+      thumb.style.top = (1 - height) * (main.scrollTop / max) * 100 + '%';
+    };
+    sync();
+    main.addEventListener('scroll', sync);
+    const resize = window.ResizeObserver && new ResizeObserver(sync);
+    resize?.observe(main);
+    for (const child of main.children) if (child !== bar) resize?.observe(child);
+    return () => {
+      main.removeEventListener('scroll', sync);
+      resize?.disconnect();
+    };
+  });
+
+  // An arrow after a drag should continue from the newly revealed rows.
+  function focusVisibleTile(main: HTMLElement) {
+    const prior = document.activeElement;
+    if (prior && main.contains(prior)) {
+      const rect = prior.getBoundingClientRect();
+      if (rect.top >= 0 && rect.bottom <= main.clientHeight) return;
+    }
+    for (const tile of main.querySelectorAll<HTMLElement>('.camera-grid .card')) {
+      const rect = tile.getBoundingClientRect();
+      if (rect.top >= 0 && rect.bottom <= main.clientHeight) {
+        tile.focus({ preventScroll: true });
+        break;
+      }
+    }
+  }
+
+  return (
+    <div
+      ref={track}
+      class="camera-scroll"
+      aria-hidden="true"
+      onWheel={(e) => {
+        // Fixed overlays don't inherit wheel scrolling from the gallery.
+        e.preventDefault();
+        const main = e.currentTarget.closest('main')!;
+        cancelScroll(main);
+        const step =
+          e.deltaMode === WheelEvent.DOM_DELTA_PAGE
+            ? main.clientHeight
+            : e.deltaMode === WheelEvent.DOM_DELTA_LINE
+              ? main.clientHeight / 24
+              : 1;
+        main.scrollTop += e.deltaY * step;
+        focusVisibleTile(main);
+      }}
+      onPointerDown={(e) => {
+        if (e.button !== 0 || !e.isPrimary) return;
+        e.preventDefault();
+        const bar = e.currentTarget;
+        const main = bar.closest('main')!;
+        const thumb = bar.firstElementChild!.getBoundingClientRect();
+        cancelScroll(main);
+        bar.setPointerCapture(e.pointerId);
+        if (e.clientY < thumb.top || e.clientY > thumb.bottom) {
+          main.scrollTop += (e.clientY < thumb.top ? -1 : 1) * main.clientHeight;
+        } else {
+          grab.current = (e.clientY - thumb.top) / thumb.height;
+        }
+      }}
+      onPointerMove={(e) => {
+        if (grab.current == null || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
+        const bar = e.currentTarget;
+        const main = bar.closest('main')!;
+        const height = bar.firstElementChild!.getBoundingClientRect().height;
+        const box = bar.getBoundingClientRect();
+        const fraction = (e.clientY - box.top - height * grab.current) / (box.height - height);
+        main.scrollTop = fraction * (main.scrollHeight - main.clientHeight);
+      }}
+      onLostPointerCapture={(e) => {
+        grab.current = null;
+        focusVisibleTile(e.currentTarget.closest('main')!);
+      }}
+    >
+      <i />
+    </div>
+  );
+}
+
 function Camera({ p }: { p: Page }) {
   const sort = choices[gridSort];
   const items = useMemo(() => gridItems(p.items, sort), [p.items, sort]);
   const limit = p.cameraLimit || 60;
+  const grid = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (grid.current && link) return watchCameraGrid(link, grid.current, items);
+  }, [items, link, busy]);
   const media = picked.size > 0 || p.items.some((e) => link?.cameraFolders || e.level !== 'folder');
   return (
     <>
@@ -2197,7 +2295,7 @@ function Camera({ p }: { p: Page }) {
         </p>
       ) : (
         <>
-          <div class="grid camera-grid">
+          <div class="grid camera-grid" ref={grid}>
             {items.slice(0, limit).map((e, i) => (
               <button
                 key={e.id}
@@ -2225,7 +2323,10 @@ function Camera({ p }: { p: Page }) {
                       )}
                     </span>
                   ) : (
-                    <Poster item={{ ...e, camera: 'camera/' + e.id + '/thumb' }} />
+                    <span class="art">
+                      <img alt="" />
+                      <b>{e.title.slice(0, 1)}</b>
+                    </span>
                   )}
                   {e.level === 'video' && (
                     <span class="elapsed">
@@ -2248,6 +2349,7 @@ function Camera({ p }: { p: Page }) {
               Show more
             </button>
           )}
+          <CameraScrollbar />
         </>
       )}
     </>

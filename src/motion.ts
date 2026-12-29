@@ -7,6 +7,14 @@ export function destination(view: Element) {
   return journeys.get(view)?.end ?? view.scrollTop;
 }
 
+export function cancelScroll(view: Element) {
+  const previous = journeys.get(view);
+  if (previous) {
+    cancelAnimationFrame(previous.frame);
+    journeys.delete(view);
+  }
+}
+
 export function scrollForFocus(
   view: Element,
   axis: 'scrollLeft' | 'scrollTop',
@@ -25,10 +33,7 @@ export function scrollForFocus(
     view[axis] = start;
     return;
   }
-  if (previous) {
-    cancelAnimationFrame(previous.frame);
-    journeys.delete(view);
-  }
+  cancelScroll(view);
   if (!smooth) return;
 
   const horizontal = axis === 'scrollLeft';

@@ -5,7 +5,8 @@ const sample = window.fixture;
 const albums = {
   root: [
     ['roll', 'Camera roll'],
-    ['phone', 'Phone photos']
+    ['phone', 'Phone photos'],
+    ['travel', 'Road trip']
   ],
   roll: [
     ['coast', 'Along the shore'],
@@ -39,6 +40,15 @@ for (const [album, files] of Object.entries(demoPhotos)) {
     sample.images[id] ||= sample.photos?.[sample.photoIds?.[id]] || sampleArt(++artIndex);
   });
 }
+// A long album for trying the scrollbar and several screens of prefetch.
+const travelPhotos = Object.values(sample.photos || {});
+if (!travelPhotos.length) travelPhotos.push(...demoPhotos.roll.map((_, i) => sample.images['roll' + i]));
+demoPhotos.travel = Array.from({ length: 135 }, (_, i) => {
+  sample.images['travel' + i] = travelPhotos[i % travelPhotos.length];
+  return (
+    'Day ' + String(1 + Math.floor(i / 9)).padStart(2, '0') + ' · ' + String(1 + (i % 9)).padStart(2, '0') + '.jpg'
+  );
+});
 function cameraDirectory(id) {
   const dirs = (albums[id] || []).map(([id, title]) => ({ level: 'folder', id, title }));
   const files = (demoPhotos[id] || []).map((title, i) => ({
@@ -202,6 +212,7 @@ function catalog(f) {
 const host = {
   camera: true,
   cameraFolders: true,
+  cameraWarm: true,
   close() {},
   send() {},
   async ask(k, f) {
@@ -218,6 +229,7 @@ const host = {
   },
   media: {
     async get(key) {
+      if (key.endsWith('/warm')) return new Uint8Array([1]).buffer;
       const data = window.fixture.images[key.split('/')[1]];
       return Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
     }
@@ -397,7 +409,9 @@ function scene() {
           : selecting
             ? 'Select folders'
             : pages.length > 1
-              ? 'Camera roll'
+              ? page().filters.folder === 'travel'
+                ? 'Road trip'
+                : 'Camera roll'
               : 'My Camera',
       detail: viewer
         ? viewer.current.level === 'video'
@@ -405,7 +419,7 @@ function scene() {
           : 'Photo'
         : cameraMenu >= 0
           ? cameraOptions[cameraMenu][0]
-          : pages.length > 1 && page().title !== 'Camera roll'
+          : pages.length > 1 && !['Camera roll', 'Road trip'].includes(page().title)
             ? page().title
             : ''
     };
@@ -485,14 +499,20 @@ function go(to, initial = false) {
     return;
   }
   online();
-  if (['Camera roll', 'Select folders', 'Slideshow settings', 'Slideshow'].includes(to)) {
+  if (['Camera roll', 'Road trip', 'Select folders', 'Slideshow settings', 'Slideshow'].includes(to)) {
     tab = 'My Camera';
     const root = page();
     root.title = tab;
     root.filters = {};
     root.items = cameraDirectory('root');
     root.total = root.items.length;
-    const roll = { ...home(), title: 'Camera roll', filters: { folder: 'roll' }, items: cameraDirectory('roll') };
+    const folder = to === 'Road trip' ? 'travel' : 'roll';
+    const roll = {
+      ...home(),
+      title: folder === 'travel' ? to : 'Camera roll',
+      filters: { folder },
+      items: cameraDirectory(folder)
+    };
     roll.total = roll.items.length;
     pages.push(roll);
     selecting = to === 'Select folders';

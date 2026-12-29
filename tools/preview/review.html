@@ -193,6 +193,7 @@
           <select id="jump" title="Jump to a screen" aria-label="Jump to a screen">
             <optgroup label="My Camera">
               <option>Camera roll</option>
+              <option>Road trip</option>
               <option>Select folders</option>
               <option>Slideshow settings</option>
               <option>Slideshow</option>
@@ -315,7 +316,11 @@
                 : holdActions
                   ? 'Tap arrows to move. Hold Right to select or Left to go back. OK and Back work too.'
                   : 'Tap arrows to move. Use OK to select and Back to go back.';
-        if (['My Camera', 'Camera roll', 'Select folders', 'Slideshow settings', 'Slideshow'].includes(screen)) {
+        if (
+          ['My Camera', 'Camera roll', 'Road trip', 'Select folders', 'Slideshow settings', 'Slideshow'].includes(
+            screen
+          )
+        ) {
           offer.textContent = screen === 'Slideshow' ? 'Camera roll' : 'Try slideshow';
           offer.title =
             screen === 'Slideshow' ? 'Back to the gallery' : 'Start a mixed slideshow from two folders';
@@ -425,9 +430,14 @@
         demo.setAttribute('aria-pressed', 'true');
         demo.querySelector('span').textContent = 'Stop demo';
         demo.querySelector('path').setAttribute('d', 'M5 5h14v14H5Z');
-        const camera = ['My Camera', 'Camera roll', 'Select folders', 'Slideshow settings', 'Slideshow'].includes(
-          where
-        );
+        const camera = [
+          'My Camera',
+          'Camera roll',
+          'Road trip',
+          'Select folders',
+          'Slideshow settings',
+          'Slideshow'
+        ].includes(where);
         visit(camera ? 'Select folders' : 'Series');
         const steps = camera
           ? [
