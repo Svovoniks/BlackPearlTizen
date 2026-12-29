@@ -10,7 +10,7 @@ const albums = {
   roll: [
     ['coast', 'Along the shore'],
     ['hills', 'Hill walks'],
-    ['autumn', 'Autumn']
+    ['autumn', 'Late autumn']
   ],
   coast: [['cove', 'Cove']],
   phone: [['city', 'Evening light']]
@@ -404,7 +404,7 @@ function scene() {
           ? 'Video'
           : 'Photo'
         : cameraMenu >= 0
-          ? slideSettings[cameraMenu][0]
+          ? cameraOptions[cameraMenu][0]
           : pages.length > 1 && page().title !== 'Camera roll'
             ? page().title
             : ''
@@ -637,6 +637,6 @@ document.addEventListener('keydown', (e) => {
   }
 });
 // A transition demo can open with its effect selected without changing app defaults.
-const demoTransition = slideSettings[1].indexOf(sample.slideTransition);
+const demoTransition = cameraOptions[1].indexOf(sample.slideTransition);
 if (demoTransition > 0) choices[1] = demoTransition;
 go(sample.start, true);

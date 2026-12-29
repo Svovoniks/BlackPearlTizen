@@ -158,7 +158,7 @@ test('four arrows cover recursive playback, settings and folder selection with d
       .filter({ hasText: i + ' / ' + total })
       .waitFor();
   await focused('first');
-  await move('Up', 'Right', 'Right', 'Right', 'Right');
+  await move('Up', 'Right', 'Right', 'Right', 'Right', 'Right');
   await focused('camera-start');
   await select();
   await count(1, 15);
@@ -210,7 +210,7 @@ test('four arrows cover recursive playback, settings and folder selection with d
 
   await p.locator('#jump').selectOption({ label: 'My Camera' });
   await focused('first');
-  await move('Up', 'Right', 'Right', 'Right');
+  await move('Up', 'Right', 'Right', 'Right', 'Right');
   await focused('camera-start');
   await select();
   await count(1, 18);
@@ -281,6 +281,177 @@ test('Slide darkens the old picture as the new picture moves over it without bla
   await f.locator('.camera-held-frame').waitFor({ state: 'detached' });
 });
 
+test('camera sort works with arrows, retains focus and reuses previews when returning from a photo', async (t) => {
+  const browser = await chromium.launch(process.env.CHROME_CHANNEL ? { channel: process.env.CHROME_CHANNEL } : {});
+  t.after(() => browser.close());
+  const p = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  p.setDefaultTimeout(5500);
+  await p.goto(pathToFileURL(resolve(process.env.TV_PREVIEW || 'artifacts/BlackPearl-TV-Test.html')).href);
+  const f = p.frames()[1];
+  await f.locator('main, .camera-viewer').first().waitFor();
+  await p.locator('#jump').selectOption({ label: 'Camera roll' });
+  const key = (dir, delay = 35) => p.keyboard.press('Arrow' + dir, { delay });
+  const focus = (id) => f.locator('[data-focus="' + id + '"]:focus').waitFor();
+  const sort = f.locator('[data-focus=camera-sort]');
+  const select = () => key('Right', 850);
+  await f.locator('.camera-grid img').nth(6).waitFor();
+  await f.evaluate(() => {
+    const media = window.TvReview.host.media;
+    const get = media.get.bind(media);
+    window.reads = 0;
+    media.get = (key, signal) => {
+      if (key.endsWith('/thumb')) window.reads++;
+      return get(key, signal);
+    };
+  });
+  await key('Up');
+  await key('Right');
+  await focus('camera-sort');
+  await select();
+  await key('Down');
+  await key('Left', 850);
+  await focus('camera-sort');
+  assert.match(await sort.innerText(), /Name A–Z/);
+  await select();
+  await focus('slide-value-1');
+  await key('Down');
+  await key('Down');
+  await key('Down');
+  await select();
+  await focus('camera-sort');
+  assert.match(await sort.innerText(), /Oldest first/);
+  assert.match(await f.locator('.camera-grid strong').nth(3).innerText(), /09 Winter/);
+  await key('Left');
+  await key('Down');
+  await focus('first');
+  for (let i = 0; i < 3; i++) await key('Right');
+  await select();
+  await f.locator('.camera-viewer img[alt="09 Winter morning.jpg"]').waitFor();
+  await key('Right');
+  await f.locator('.camera-viewer img[alt="08 Footpath.jpg"]').waitFor();
+  await key('Up');
+  await focus('file-roll6');
+  await f.locator('.camera-grid img').nth(6).waitFor();
+  assert.equal(await f.evaluate(() => window.reads), 0);
+  await sort.click();
+  await f.getByRole('option', { name: 'Videos first' }).click();
+  assert.match(await f.locator('.camera-grid strong').nth(3).innerText(), /garden.webm/);
+  await sort.click();
+  await f.locator('[data-focus=camera-settings]').click();
+  await focus('slide-0');
+  assert.match(await f.locator('[data-focus=slide-2]').innerText(), /Name/);
+  await f.locator('[data-focus=camera-refresh]').click();
+  await f.locator('.camera-grid').waitFor();
+  assert.match(await sort.innerText(), /Videos first/);
+});
+
+test('without multi-folder support, starting a slideshow still uses its own order', async (t) => {
+  const b = await chromium.launch(process.env.CHROME_CHANNEL ? { channel: process.env.CHROME_CHANNEL } : {});
+  t.after(() => b.close());
+  const p = await b.newPage({ viewport: { width: 1280, height: 800 } });
+  p.setDefaultTimeout(5000);
+  await p.goto(pathToFileURL(resolve(process.env.TV_PREVIEW || 'artifacts/BlackPearl-TV-Test.html')).href);
+  const f = p.frames()[1];
+  await f.locator('main, .camera-viewer').first().waitFor();
+  await p.locator('#jump').selectOption({ label: 'Camera roll' });
+  await f.evaluate(() => (window.TvReview.host.cameraFolders = false));
+  await f.locator('[data-focus=camera-sort]').click();
+  await f.getByRole('option', { name: 'Name Z–A' }).click();
+  await f.getByText('07 Autumn walk.jpg', { exact: true }).click();
+  await f.locator('.camera-viewer img[alt="07 Autumn walk.jpg"]').waitFor();
+  await p.keyboard.press('ArrowDown');
+  await f.locator('.camera-controls').getByText('1 / 7').waitFor();
+  await p.keyboard.press('ArrowRight');
+  await f.locator('.camera-viewer img[alt="08 Footpath.jpg"]').waitFor();
+});
+
+test('Back finds the folder after changing sort in a child, even beyond the first 60 tiles', async (t) => {
+  const b = await chromium.launch(process.env.CHROME_CHANNEL ? { channel: process.env.CHROME_CHANNEL } : {});
+  t.after(() => b.close());
+  const p = await b.newPage({ viewport: { width: 1280, height: 800 } });
+  p.setDefaultTimeout(5000);
+  await p.goto(pathToFileURL(resolve(process.env.TV_PREVIEW || 'artifacts/BlackPearl-TV-Test.html')).href);
+  const f = p.frames()[1];
+  await f.locator('main, .camera-viewer').first().waitFor();
+  await p.locator('#jump').selectOption({ label: 'Camera roll' });
+  const key = (dir, delay = 35) => p.keyboard.press('Arrow' + dir, { delay });
+  const select = () => key('Right', 850);
+  const focus = (id) => f.locator('[data-focus="' + id + '"]:focus').waitFor();
+  await focus('first');
+  await select();
+  await focus('first');
+  await key('Up');
+  await key('Right');
+  await focus('camera-sort');
+  await select();
+  await key('Down');
+  await select();
+  await key('Left', 850);
+  await f.locator('.camera-title').filter({ hasText: 'Camera roll' }).waitFor();
+  assert.equal(await f.locator('.camera-grid :focus strong').innerText(), 'Along the shore');
+
+  await f.evaluate(() => {
+    const host = window.TvReview.host;
+    const ask = host.ask.bind(host);
+    const folders = Array.from({ length: 120 }, (_, i) => ({
+      id: 'folder' + i,
+      title: 'Folder ' + String(i).padStart(3, '0'),
+      level: 'folder'
+    }));
+    host.ask = async (kind, args) =>
+      kind === 'camera' && args.folder === 'roll'
+        ? { total: folders.length, entries: folders.slice(args.offset, args.offset + 100) }
+        : ask(kind, args);
+  });
+  await f.locator('[data-focus=camera-refresh]').click();
+  await f.getByText('Folder 119', { exact: true }).waitFor();
+  await f.locator('[data-focus=camera-sort]').click();
+  await f.getByRole('option', { name: 'Name A–Z' }).click();
+  const enterFolder = async () => {
+    await key('Left');
+    await key('Down');
+    await focus('first');
+    for (let i = 0; i < 8; i++) await key('Down');
+    await key('Right');
+    await key('Right');
+    await focus('file-folder42');
+    await select();
+    await focus('camera-up');
+  };
+  await enterFolder();
+  await key('Left', 850);
+  await focus('file-folder42');
+  for (let i = 0; i < 9; i++) await key('Up');
+  await key('Left');
+  await focus('camera-sort');
+  await select();
+  await key('Down');
+  await select();
+  await key('Right');
+  await focus('camera-refresh');
+  await select();
+  await f.getByText('Folder 119', { exact: true }).waitFor();
+  await focus('camera-refresh');
+  assert.equal(await f.locator('main.library').evaluate((main) => main.scrollTop), 0);
+  await key('Left');
+  await select();
+  await key('Up');
+  await select();
+  await enterFolder();
+  await key('Right');
+  await focus('camera-sort');
+  await select();
+  await key('Down');
+  await select();
+  await key('Left', 850);
+  await focus('file-folder42');
+  await f.waitForFunction(() => {
+    const rect = document.activeElement.getBoundingClientRect();
+    return rect.top >= 0 && rect.bottom <= window.innerHeight;
+  });
+  assert.equal(await f.locator('.camera-grid :focus').getAttribute('data-slot'), '77');
+});
+
 test('Down from each camera header button visits the open settings before selection and files', async (t) => {
   const b = await chromium.launch(process.env.CHROME_CHANNEL ? { channel: process.env.CHROME_CHANNEL } : {});
   t.after(() => b.close());
@@ -304,7 +475,7 @@ test('Down from each camera header button visits the open settings before select
   };
   await p.locator('#jump').selectOption({ label: 'Slideshow settings' });
   await byId('slide-0').waitFor();
-  assert.equal(await header.count(), 5);
+  assert.equal(await header.count(), 6);
   await checkRow();
   await byId('camera-select').click();
   await checkRow();
@@ -319,7 +490,7 @@ test('Down from each camera header button visits the open settings before select
   await p.locator('#jump').selectOption({ label: 'My Camera' });
   await byId('camera-settings').click();
   await byId('slide-0').waitFor();
-  assert.equal(await header.count(), 4);
+  assert.equal(await header.count(), 5);
   await checkRow();
 });
 

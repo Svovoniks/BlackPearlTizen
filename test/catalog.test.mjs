@@ -102,7 +102,7 @@ const cameraBundle = await build({
   format: 'esm',
   write: false
 });
-const { sequence, CameraShow, choices, chooseOption, cameraFiles } = await import(
+const { sequence, CameraShow, choices, chooseOption, cameraFiles, gridItems, cameraThumbnail } = await import(
   'data:text/javascript;base64,' + Buffer.from(cameraBundle.outputFiles[0].contents).toString('base64')
 );
 const entries = [
@@ -122,6 +122,48 @@ test('camera orders photos and videos together without changing the directory', 
   assert.equal(names(3), 'acb');
   assert.equal([...names(4)].sort().join(''), 'abc');
   assert.equal(entries[0].id, 'folder');
+});
+
+test('grid sorts span the whole directory, preserve ties and leave slides in their own order', () => {
+  const source = [
+    { level: 'folder', id: 'A' },
+    { level: 'folder', id: 'B' },
+    ...entries.slice(1),
+    { level: 'video', id: 'd', modified: 30 }
+  ];
+  const names = (sort) =>
+    gridItems(source, sort)
+      .map((e) => e.id)
+      .join('');
+  assert.deepEqual([1, 2, 3, 4, 5, 6].map(names), ['ABabcd', 'BAdcba', 'ABadcb', 'ABbcad', 'ABacbd', 'ABbdac']);
+  assert.equal(
+    sequence(source, 1)
+      .map((e) => e.id)
+      .join(''),
+    'abcd'
+  );
+});
+
+test('camera thumbnails reuse a bounded connection cache and retry cancelled reads', async () => {
+  let reads = 0;
+  const media = {
+    async get() {
+      reads++;
+      return new ArrayBuffer(42);
+    }
+  };
+  const owner = { media };
+  const read = (key, link = owner, signal = new AbortController().signal) => cameraThumbnail(link, key, signal);
+  const first = await read('first');
+  assert.equal(await read('first'), first);
+  assert.notEqual(await read('first', { media }), first);
+  assert.equal(reads, 2);
+  const stop = new AbortController();
+  stop.abort();
+  const cancelled = await read('new', owner, stop.signal);
+  assert.notEqual(await read('new'), cancelled);
+  for (let i = 0; i < 100; i++) await read(String(i));
+  assert.notEqual(await read('first'), first);
 });
 
 test('a photo pauses and resumes, video waits for its end, repeat wraps and close restores sound', async (t) => {

@@ -1907,7 +1907,7 @@ button.holding:focus {
   box-shadow: 0 0.25vw 0.75vw #0005;
 }
 
-.camera-heading button:not(.round):not([data-focus='camera-refresh']) svg {
+.camera-heading > button:not(.round):not([data-focus='camera-refresh']) svg {
   margin-right: 0.45vw;
 }
 .camera-title {
@@ -1918,7 +1918,8 @@ button.holding:focus {
 .camera-heading button {
   flex: none;
 }
-.camera-heading button + button,
+.camera-heading > button + button,
+.camera-heading .slide-picker + button,
 .slide-picker + .slide-picker,
 .camera-selection button + button {
   margin-left: 0.8vw;
@@ -2016,16 +2017,27 @@ button.holding:focus {
   flex-wrap: wrap;
   margin-bottom: 1vw;
 }
-.slide-options button {
+.slide-picker button {
   font-size: 1.16vw;
   padding: 0 1vw;
 }
-.slide-options strong {
+.slide-picker strong {
   margin-left: 0.7vw;
   color: var(--accent);
 }
-.slide-options button:focus strong {
+.slide-picker button:focus strong {
   color: inherit;
+}
+.camera-heading .slide-picker {
+  flex: none;
+  z-index: 9;
+}
+.camera-heading .slide-picker > button {
+  height: 3.55vw;
+}
+.camera-heading .slide-menu button:not(:focus) {
+  background: transparent;
+  box-shadow: none;
 }
 .camera-grid {
   grid-template-columns: repeat(5, minmax(0, 1fr));

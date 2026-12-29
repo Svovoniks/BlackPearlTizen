@@ -1,5 +1,10 @@
 # BlackPearl for Samsung TV
 
+## 0.1.7
+
+- Sort My Camera by filename or modification date, or put photos or videos first. The TV remembers your choice. Left and Right follow that order in the viewer, and slideshows keep their own order.
+- Return to the grid faster with recent thumbnails kept in memory during the connection. The updated desktop host also shares saved previews across app restarts.
+
 ## 0.1.6
 
 - Browse photo and personal video folders from your paired PC in My Camera. On BlackPearl desktop 0.3.205 or later, add or mark a camera folder in Settings.
