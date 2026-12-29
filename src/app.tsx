@@ -34,6 +34,7 @@ import {
   settings as cameraOptions,
   gridSort,
   gridItems,
+  gridFolders,
   cameraThumbnail
 } from './camera';
 import './tv.css';
@@ -86,6 +87,7 @@ type Page = Shelf & {
   seasons?: Message[];
   refreshOnReturn?: boolean;
   cameraLimit?: number;
+  openedFolder?: { id: string; slot: number };
   focus?: string;
   scroll?: number;
   key: number;
@@ -555,6 +557,16 @@ async function load(liveSearch = false) {
         () => id === loadId
       );
       if (!items) return;
+      // The sort is shared across directories. Back must find the folder
+      // again even if it moved out of the first batch or into slot zero.
+      if (fresh.openedFolder) {
+        const { id, slot } = fresh.openedFolder;
+        const index = gridFolders(items, choices[gridSort]).findIndex((e) => e.id === id);
+        fresh.focus = index > 0 ? 'file-' + id : 'first';
+        if (index !== slot) fresh.scroll = undefined;
+        if (index >= (fresh.cameraLimit || 60)) fresh.cameraLimit = Math.ceil((index + 1) / 60) * 60;
+        fresh.openedFolder = undefined;
+      }
       fresh.items = items;
       fresh.total = items.length;
       fresh.next = 1;
@@ -2024,7 +2036,8 @@ function openViewer(selected?: Message, files = page().items) {
     draw,
     closeViewer,
     suppress,
-    selected && link.cameraFolders ? cameraRoots() : undefined
+    selected && link.cameraFolders ? cameraRoots() : undefined,
+    selected && !link.cameraFolders ? page().items : undefined
   );
   void viewer.show();
 }
@@ -2184,6 +2197,7 @@ function Camera({ p }: { p: Page }) {
                   if (e.level === 'folder') {
                     if (selecting) return pickFolder(e.id, e.title);
                     cameraSettings = false;
+                    p.openedFolder = { id: e.id, slot: i };
                     push(e.title, { folder: e.id });
                   } else openViewer(e, items);
                 }}

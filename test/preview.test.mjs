@@ -345,6 +345,91 @@ test('camera sort works with arrows, retains focus and reuses previews when retu
   assert.match(await sort.innerText(), /Videos first/);
 });
 
+test('without multi-folder support, starting a slideshow still uses its own order', async (t) => {
+  const b = await chromium.launch(process.env.CHROME_CHANNEL ? { channel: process.env.CHROME_CHANNEL } : {});
+  t.after(() => b.close());
+  const p = await b.newPage({ viewport: { width: 1280, height: 800 } });
+  p.setDefaultTimeout(5000);
+  await p.goto(pathToFileURL(resolve(process.env.TV_PREVIEW || 'artifacts/BlackPearl-TV-Test.html')).href);
+  const f = p.frames()[1];
+  await f.locator('main, .camera-viewer').first().waitFor();
+  await p.locator('#jump').selectOption({ label: 'Camera roll' });
+  await f.evaluate(() => (window.TvReview.host.cameraFolders = false));
+  await f.locator('[data-focus=camera-sort]').click();
+  await f.getByRole('option', { name: 'Name Z–A' }).click();
+  await f.getByText('07 Autumn walk.jpg', { exact: true }).click();
+  await f.locator('.camera-viewer img[alt="07 Autumn walk.jpg"]').waitFor();
+  await p.keyboard.press('ArrowDown');
+  await f.locator('.camera-controls').getByText('1 / 7').waitFor();
+  await p.keyboard.press('ArrowRight');
+  await f.locator('.camera-viewer img[alt="08 Footpath.jpg"]').waitFor();
+});
+
+test('Back finds the folder after changing sort in a child, even beyond the first 60 tiles', async (t) => {
+  const b = await chromium.launch(process.env.CHROME_CHANNEL ? { channel: process.env.CHROME_CHANNEL } : {});
+  t.after(() => b.close());
+  const p = await b.newPage({ viewport: { width: 1280, height: 800 } });
+  p.setDefaultTimeout(5000);
+  await p.goto(pathToFileURL(resolve(process.env.TV_PREVIEW || 'artifacts/BlackPearl-TV-Test.html')).href);
+  const f = p.frames()[1];
+  await f.locator('main, .camera-viewer').first().waitFor();
+  await p.locator('#jump').selectOption({ label: 'Camera roll' });
+  const key = (dir, delay = 35) => p.keyboard.press('Arrow' + dir, { delay });
+  const select = () => key('Right', 850);
+  const focus = (id) => f.locator('[data-focus="' + id + '"]:focus').waitFor();
+  await focus('first');
+  await select();
+  await focus('first');
+  await key('Up');
+  await key('Right');
+  await focus('camera-sort');
+  await select();
+  await key('Down');
+  await select();
+  await key('Left', 850);
+  await f.locator('.camera-title').filter({ hasText: 'Camera roll' }).waitFor();
+  assert.equal(await f.locator('.camera-grid :focus strong').innerText(), 'Along the shore');
+
+  await f.evaluate(() => {
+    const host = window.TvReview.host;
+    const ask = host.ask.bind(host);
+    const folders = Array.from({ length: 120 }, (_, i) => ({
+      id: 'folder' + i,
+      title: 'Folder ' + String(i).padStart(3, '0'),
+      level: 'folder'
+    }));
+    host.ask = async (kind, args) =>
+      kind === 'camera' && args.folder === 'roll'
+        ? { total: folders.length, entries: folders.slice(args.offset, args.offset + 100) }
+        : ask(kind, args);
+  });
+  await f.locator('[data-focus=camera-refresh]').click();
+  await f.getByText('Folder 119', { exact: true }).waitFor();
+  await f.locator('[data-focus=camera-sort]').click();
+  await f.getByRole('option', { name: 'Name A–Z' }).click();
+  await key('Left');
+  await key('Down');
+  await focus('first');
+  for (let i = 0; i < 8; i++) await key('Down');
+  await key('Right');
+  await key('Right');
+  await focus('file-folder42');
+  await select();
+  await focus('camera-up');
+  await key('Right');
+  await focus('camera-sort');
+  await select();
+  await key('Down');
+  await select();
+  await key('Left', 850);
+  await focus('file-folder42');
+  await f.waitForFunction(() => {
+    const rect = document.activeElement.getBoundingClientRect();
+    return rect.top >= 0 && rect.bottom <= window.innerHeight;
+  });
+  assert.equal(await f.locator('.camera-grid :focus').getAttribute('data-slot'), '77');
+});
+
 test('Down from each camera header button visits the open settings before selection and files', async (t) => {
   const b = await chromium.launch(process.env.CHROME_CHANNEL ? { channel: process.env.CHROME_CHANNEL } : {});
   t.after(() => b.close());

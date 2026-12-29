@@ -23,14 +23,18 @@ export function chooseOption(i: number, value: number) {
     localStorage.setItem('camera-slides', JSON.stringify(choices));
   } catch {}
 }
+export function gridFolders(entries: Message[], sort: number) {
+  const folders = entries.filter((e) => e.level === 'folder');
+  return sort === 2 ? folders.reverse() : folders;
+}
+
 // The PC supplies a name-ordered snapshot. Keep it intact for slideshow
 // order, and use the same sorted view for both the grid and manual steps.
 export function gridItems(entries: Message[], sort: number) {
   if (sort === 1) return entries;
-  const folders = entries.filter((e) => e.level === 'folder');
+  const folders = gridFolders(entries, sort);
   const files = entries.filter((e) => e.level !== 'folder');
   if (sort === 2) {
-    folders.reverse();
     files.reverse();
   } else if (sort === 3 || sort === 4) {
     files.sort((a, b) => (a.modified - b.modified) * (sort === 3 ? -1 : 1));
@@ -199,7 +203,8 @@ export class CameraShow {
     private draw: () => void,
     private finish: () => void,
     private suppress: (active: boolean) => void,
-    private folders?: string[]
+    private folders?: string[],
+    private originalItems?: Message[]
   ) {
     this.photos = new PhotoBuffer(link);
     this.auto = !selected;
@@ -507,7 +512,7 @@ export class CameraShow {
       const selected = this.current;
       // Starting on a photo keeps that photo first, then wraps around the
       // ordered folder tree so a non-repeating slideshow still plays it all.
-      let entries = this.files;
+      let entries = this.originalItems || this.files;
       if (this.folders) {
         this.preparing = true;
         this.reveal();
