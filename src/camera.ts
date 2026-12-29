@@ -61,6 +61,181 @@ export async function cameraThumbnail(owner: Link, key: string, signal: AbortSig
   return bytes;
 }
 
+// All tiles share the PC's four thumbnail workers. Keep the next two
+// screens decoded, with a smaller buffer on the other side for reversals.
+export function watchCameraGrid(owner: Link, grid: HTMLElement, items: Message[]) {
+  const main = grid.closest('main')!;
+  const columns = 5;
+  const tiles = new Map<
+    number,
+    { request: AbortController; failed?: boolean; url?: string; image?: HTMLImageElement }
+  >();
+  let pending: number[] = [];
+  let first = 0,
+    end = 0,
+    up = false,
+    reading = 0;
+
+  // The PC keeps the full album on disk. Request one preview at a time
+  // and receive only a status byte, even beyond the last Show more row.
+  let nextFile = 0,
+    warmTimer = 0,
+    closed = false;
+  let warming: AbortController | undefined;
+  function pauseWarmup() {
+    clearTimeout(warmTimer);
+    warmTimer = 0;
+    warming?.abort();
+    warming = undefined;
+  }
+  function scheduleWarmup(delay = 1200) {
+    if (
+      !owner.cameraWarm ||
+      closed ||
+      reading ||
+      pending.length ||
+      warmTimer ||
+      warming ||
+      nextFile >= items.length
+    )
+      return;
+    warmTimer = window.setTimeout(async () => {
+      warmTimer = 0;
+      while (nextFile < items.length && (items[nextFile].level === 'folder' || tiles.has(nextFile))) nextFile++;
+      if (nextFile === items.length) return;
+      const request = (warming = new AbortController());
+      const key = 'camera/' + items[nextFile].id + '/warm';
+      let status = 0;
+      try {
+        status = new Uint8Array(await owner.media.get(key, request.signal))[0];
+      } catch {
+        // Leave unavailable hosts alone until the next visit.
+      }
+      if (request.signal.aborted) return;
+      warming = undefined;
+      if (status === 1) nextFile++;
+      else if (status !== 2) nextFile = items.length;
+      scheduleWarmup(status === 2 ? 100 : 15);
+    }, delay);
+  }
+
+  function release(i: number) {
+    const tile = tiles.get(i)!;
+    tiles.delete(i);
+    tile.request.abort();
+    if (tile.url) {
+      tile.image?.removeAttribute('src');
+      URL.revokeObjectURL(tile.url);
+    }
+  }
+  function pump() {
+    while (pending.length) {
+      const i = pending[0];
+      const visible = i >= first && i < end;
+      // Send a screenful immediately so the host needn't wait a network
+      // round trip per group of four. Only two background reads at a time.
+      if (reading >= (visible ? 20 : 2)) break;
+      pending.shift();
+      const request = new AbortController();
+      tiles.set(i, { request });
+      reading++;
+      cameraThumbnail(owner, 'camera/' + items[i].id + '/thumb', request.signal)
+        .then((data) => {
+          if (request.signal.aborted) return;
+          const tile = tiles.get(i)!;
+          tile.url = URL.createObjectURL(new Blob([data], { type: 'image/jpeg' }));
+          attach(i);
+        })
+        .catch(() => {
+          if (request.signal.aborted) return;
+          if (!visible && i >= first && i < end) {
+            // The tile became visible during its speculative read.
+            tiles.delete(i);
+            pending.unshift(i);
+          } else {
+            // Remember failures so small scrolls don't hammer a bad file.
+            tiles.get(i)!.failed = true;
+          }
+        })
+        .finally(() => {
+          reading--;
+          pump();
+        });
+    }
+    scheduleWarmup();
+  }
+  function attach(i: number) {
+    const tile = tiles.get(i);
+    // The first rows beyond Show more can already be in the cache.
+    if (!tile?.url || tile.image) return;
+    const image = grid.children[i]?.querySelector('img');
+    if (image) {
+      tile.image = image;
+      image.src = tile.url;
+    }
+  }
+  function update() {
+    pauseWarmup();
+    const top = grid.firstElementChild as HTMLElement;
+    const bottom = grid.lastElementChild as HTMLElement;
+    const rows = Math.ceil(grid.childElementCount / columns);
+    if (!top || !main.clientHeight) return;
+    // Use the full span to avoid accumulating rounded row heights in long albums.
+    const step = rows > 1 ? (bottom.offsetTop - top.offsetTop) / (rows - 1) : top.offsetHeight;
+    if (!step) return;
+    const y = main.scrollTop - grid.offsetTop - top.offsetTop;
+    const start = Math.min(grid.childElementCount, Math.max(0, Math.floor(y / step)) * columns);
+    const oldFirst = first,
+      oldEnd = end;
+    if (first !== start) up = start < first;
+    first = start;
+    end = Math.max(first, Math.min(grid.childElementCount, Math.ceil((y + main.clientHeight) / step) * columns));
+    const screen = Math.min(25, Math.ceil(main.clientHeight / step) * columns);
+    const low = Math.max(0, first - screen * (up ? 2 : 1));
+    const high = Math.min(items.length, end + screen * (up ? 1 : 2));
+    for (const i of tiles.keys()) if (i < low || i >= high) release(i);
+    pending = [];
+    const queue = (i: number) => {
+      if (items[i].level === 'folder') return;
+      // Retry once on entering the viewport, including a previous
+      // visible failure that never left the wider prefetch region.
+      if (tiles.get(i)?.failed && i >= first && i < end && (i < oldFirst || i >= oldEnd)) release(i);
+      if (tiles.has(i)) attach(i);
+      else pending.push(i);
+    };
+    for (let i = first; i < end; i++) queue(i);
+    const above = () => {
+      for (let i = first - 1; i >= low; i--) queue(i);
+    };
+    const below = () => {
+      for (let i = end; i < high; i++) queue(i);
+    };
+    if (up) {
+      above();
+      below();
+    } else {
+      below();
+      above();
+    }
+    pump();
+  }
+  // Restore the saved scroll position before scheduling the first reads.
+  const initial = requestAnimationFrame(update);
+  main.addEventListener('scroll', update);
+  const resize = window.ResizeObserver && new ResizeObserver(update);
+  resize?.observe(grid);
+  resize?.observe(main);
+  return () => {
+    closed = true;
+    pauseWarmup();
+    cancelAnimationFrame(initial);
+    resize?.disconnect();
+    main.removeEventListener('scroll', update);
+    pending = [];
+    for (const i of tiles.keys()) release(i);
+  };
+}
+
 // Read the host snapshot in full so shuffle and date order span all batches.
 export async function cameraFiles(owner: Link, selection: Message, current: () => boolean) {
   const items: Message[] = [];

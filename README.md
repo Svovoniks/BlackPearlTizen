@@ -2,7 +2,7 @@
 
 Browse a [BlackPearl](https://github.com/Svovoniks/BlackPearl) library on a Samsung TV and stream video from a Windows PC over your home network. Use the TV remote or control playback with [BlackPearl Mobile](https://github.com/Svovoniks/BlackPearlMobile) on Android. Playback continues if the phone disconnects.
 
-**Version 0.1.7** targets Tizen 6.0 or later on a local IPv4 network. Installation uses Samsung Developer Mode and your own TV signing profile. Playback has been tested in Chrome with a local PC host. Installation, playback and in-place updates on Samsung hardware still need verification.
+**Version 0.1.8** targets Tizen 6.0 or later on a local IPv4 network. Installation uses Samsung Developer Mode and your own TV signing profile. Playback has been tested in Chrome with a local PC host. Installation, playback and in-place updates on Samsung hardware still need verification.
 
 ## Install on your TV
 
@@ -96,6 +96,10 @@ Pair the updated phone app with this PC as usual. Under **Paired phones and TVs*
 ## My Camera
 
 Choose **Settings → Folders → Add camera folder** on a PC running [BlackPearl 0.3.205](https://github.com/Svovoniks/BlackPearl/releases/tag/v0.3.205) or later. You can also mark an existing folder **My Camera**. Paired TVs on the home network can browse those folders. Open **My Camera** on the TV, then choose a folder to see photo and video thumbnails. Tap the arrows to move, hold **Right** to select, and hold **Left** to go back. These controls work throughout the gallery and its dropdowns even when the global shortcuts are off. Use **Sort** above the grid to choose filename (A–Z or Z–A), modification time (newest or oldest first), or photos or videos first. Folders stay at the top. The TV remembers the choice. Left and Right follow the grid order when you open a file. Slideshow order is independent.
+
+The grid loads visible thumbnails first and prepares nearby rows as you scroll. With a pointer, drag the scrollbar on the right or click the track to move a page. The arrows continue from the new position. **Show more** adds the next 60 items.
+
+When nearby rows are ready and the grid stays still for 1.2 seconds, compatible PCs start saving thumbnails for the rest of the open folder, including photos beyond **Show more**. The TV requests one file at a time and receives only a status byte. The previews stay in the PC’s shared disk cache until needed. Scrolling or opening a photo pauses this work. Leaving the folder stops it. This pass skips subfolders and stops when the cache is full. Older PCs still serve visible and nearby rows.
 
 Select a file to view it, or choose **Slideshow** to include all photos and videos in the open folder and its subfolders. At the top level it includes every camera folder. To combine albums, choose **Select folders** and check the folders you want. **Add this folder** includes the open folder. Choose **Done** to keep browsing and select more folders elsewhere. **Slideshow** combines the selected folders and all their subfolders. Overlapping selections include each file once. **Clear all** returns to the open folder.
 

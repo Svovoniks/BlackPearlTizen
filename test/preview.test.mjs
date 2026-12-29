@@ -213,7 +213,7 @@ test('four arrows cover recursive playback, settings and folder selection with d
   await move('Up', 'Right', 'Right', 'Right', 'Right');
   await focused('camera-start');
   await select();
-  await count(1, 18);
+  await count(1, 18 + 135); // Includes the long Road trip sample album.
   await key('Up');
   await p.locator('#jump').selectOption({ label: 'Camera roll' });
   await focused('first');
@@ -589,4 +589,235 @@ test('phone movies and leaving My Camera take priority over a pending slideshow'
       await f.locator(movie ? '.dock' : 'nav :focus').waitFor();
     });
   }
+});
+
+test('the camera scrollbar pages and drags through prefetched photos, then arrows resume there', async (t) => {
+  const b = await chromium.launch(process.env.CHROME_CHANNEL ? { channel: process.env.CHROME_CHANNEL } : {});
+  t.after(() => b.close());
+  const p = await b.newPage({ viewport: { width: 1550, height: 960 } });
+  p.setDefaultTimeout(5500);
+  const errors = [];
+  p.on('pageerror', (e) => errors.push(e.message));
+  await p.goto(pathToFileURL(resolve(process.env.TV_PREVIEW || 'artifacts/BlackPearl-TV-Test.html')).href);
+  const f = p.frames()[1];
+  await f.locator('main, .camera-viewer').first().waitFor();
+  const visit = (label) => p.locator('#jump').selectOption({ label });
+  await visit('Camera roll');
+  const bar = f.locator('.camera-scroll');
+  await f.locator('.camera-grid').waitFor();
+  await bar.waitFor({ state: 'hidden' });
+  await f.evaluate(() => {
+    const media = window.TvReview.host.media;
+    const get = media.get.bind(media);
+    window.reads = [];
+    window.peak = window.backgroundPeak = window.busyReads = 0;
+    media.get = async (key, signal) => {
+      if (!key.startsWith('camera/travel') || !key.endsWith('/thumb')) return get(key, signal);
+      window.reads.push(key);
+      window.peak = Math.max(window.peak, ++window.busyReads);
+      if (window.reads.length > 20) window.backgroundPeak = Math.max(window.backgroundPeak, window.busyReads);
+      try {
+        await new Promise((done) => setTimeout(done, 10));
+        return await get(key, signal);
+      } finally {
+        window.busyReads--;
+      }
+    };
+  });
+  await visit('Road trip');
+  await bar.waitFor();
+  const thumb = bar.locator('i');
+  const track = await bar.boundingBox();
+  const x = track.x + track.width / 2;
+  const firstPage = await thumb.boundingBox();
+  assert.ok(firstPage.height > 0 && firstPage.height < track.height / 2);
+  await f.waitForFunction(() => document.querySelector('[data-slot="39"] img')?.naturalWidth);
+  assert.ok(await f.evaluate(() => window.peak <= 20 && window.backgroundPeak <= 2 && window.reads.length <= 60));
+  assert.equal(await f.locator('main').evaluate((el) => el.scrollTop), 0);
+  await p.mouse.move(x, track.y + track.height / 2);
+  await p.mouse.wheel(0, 240);
+  await f.waitForFunction(() => document.querySelector('main').scrollTop >= 200);
+  await p.mouse.wheel(0, -240);
+  await f.waitForFunction(() => document.querySelector('main').scrollTop === 0);
+  await p.mouse.click(x, track.y + track.height / 2);
+  await f.waitForFunction(() => document.querySelector('main').scrollTop > 1000);
+  assert.ok(
+    await f.evaluate(() =>
+      [...document.querySelectorAll('.camera-grid .card')].every((tile) => {
+        const r = tile.getBoundingClientRect();
+        return r.bottom <= 0 || r.top >= innerHeight || tile.querySelector('img').naturalWidth;
+      })
+    )
+  );
+  // scrollTop changes on pointerdown. The browser delivers the scroll
+  // event (which moves the thumb) at the start of the next frame.
+  await f.evaluate(() => new Promise(requestAnimationFrame));
+  const grip = await thumb.boundingBox();
+  assert.ok(grip.y > firstPage.y);
+  await p.mouse.move(x, grip.y + grip.height / 2);
+  await p.mouse.down();
+  await p.mouse.move(x, track.y + track.height - 3, { steps: 9 });
+  await p.mouse.up();
+  await f.waitForFunction(() => {
+    const main = document.querySelector('main');
+    return main.scrollTop + main.clientHeight >= main.scrollHeight - 1;
+  });
+  const focusedSlot = () => f.locator('.camera-grid :focus').getAttribute('data-slot').then(Number);
+  const slot = await focusedSlot();
+  assert.ok(slot >= 40);
+  await p.keyboard.press('ArrowRight', { delay: 40 });
+  assert.equal(await focusedSlot(), slot + 1);
+  await f.waitForFunction(() => window.reads.includes('camera/travel65/thumb') && !window.busyReads);
+  await f.locator('[data-focus=camera-more]').click();
+  await f.locator('[data-slot="65"] img').waitFor();
+  assert.equal(await f.evaluate(() => window.reads.filter((k) => k === 'camera/travel65/thumb').length), 1);
+  await f.waitForFunction(() => !document.querySelector('[data-slot="0"] img').hasAttribute('src'));
+  await p.keyboard.press('ArrowRight', { delay: 850 });
+  await f.locator('.camera-viewer img').waitFor();
+  await p.keyboard.press('ArrowUp');
+  await f.locator('[data-slot="60"]:focus img').waitFor();
+  await p.keyboard.press('ArrowLeft', { delay: 850 });
+  await f.locator('.camera-title').filter({ hasText: 'My Camera' }).waitFor();
+  await bar.waitFor({ state: 'hidden' });
+  assert.deepEqual(errors, []);
+});
+
+test('an idle camera grid warms the PC beyond Show more and yields to scrolling and playback', async (t) => {
+  const b = await chromium.launch(process.env.CHROME_CHANNEL ? { channel: process.env.CHROME_CHANNEL } : {});
+  t.after(() => b.close());
+  const p = await b.newPage({ viewport: { width: 1550, height: 960 } });
+  p.setDefaultTimeout(8000);
+  const errors = [];
+  p.on('pageerror', (e) => errors.push(e.message));
+  await p.goto(pathToFileURL(resolve(process.env.TV_PREVIEW || 'artifacts/BlackPearl-TV-Test.html')).href);
+  const f = p.frames()[1];
+  await f.locator('main, .camera-viewer').first().waitFor();
+  const visit = (label) => p.locator('#jump').selectOption({ label });
+  await visit('Camera roll');
+  await f.locator('.camera-grid').waitFor();
+  await f.evaluate(() => {
+    const host = window.TvReview.host;
+    host.cameraWarm = false;
+    const get = host.media.get.bind(host.media);
+    window.warm = [];
+    window.thumbs = [];
+    window.cancelled = 0;
+    host.media.get = async (key, signal) => {
+      if (key.endsWith('/thumb')) window.thumbs.push(key);
+      if (!key.endsWith('/warm')) return get(key, signal);
+      window.warm.push(key);
+      if (window.warm.length === 1) return new Uint8Array([2]).buffer;
+      if (window.warm.length === 2 || window.hold) {
+        return new Promise((_, reject) =>
+          signal.addEventListener('abort', () => {
+            window.cancelled++;
+            reject(Error('cancelled'));
+          })
+        );
+      }
+      return get(key, signal);
+    };
+  });
+  await visit('Road trip');
+  await f.waitForFunction(() => document.querySelector('[data-slot="39"] img')?.naturalWidth);
+  await p.waitForTimeout(1450);
+  assert.deepEqual(await f.evaluate(() => window.warm), []);
+  await f.evaluate(() => (window.TvReview.host.cameraWarm = true));
+  await f.locator('[data-focus=camera-refresh]').click();
+  await f.waitForFunction(() => window.warm.length === 2);
+  assert.ok(
+    await f.evaluate(
+      () => window.warm[0] === window.warm[1] && !window.thumbs.includes(window.warm[0].replace('/warm', '/thumb'))
+    )
+  );
+  await f.locator('main').evaluate((main) => (main.scrollTop += main.clientHeight));
+  await f.waitForFunction(() => window.cancelled === 1);
+  await p.waitForTimeout(500);
+  assert.equal(await f.evaluate(() => window.warm.length), 2);
+  await f.waitForFunction(() => window.warm.includes('camera/travel134/warm'));
+  assert.ok(await f.evaluate(() => !window.thumbs.includes('camera/travel134/thumb')));
+  assert.equal(await f.locator('.camera-grid .card').count(), 60);
+  await f.evaluate(() => (window.hold = true));
+  const count = await f.evaluate(() => window.warm.length);
+  await f.locator('[data-focus=camera-refresh]').click();
+  await f.waitForFunction((n) => window.warm.length > n, count);
+  await f.locator('[data-slot="0"]').click();
+  await f.locator('.camera-viewer img').waitFor();
+  await f.waitForFunction(() => window.cancelled === 2);
+  assert.deepEqual(errors, []);
+});
+
+test('camera scrollbar dismisses a picker without pulling focus back to the heading', async (t) => {
+  const b = await chromium.launch(process.env.CHROME_CHANNEL ? { channel: process.env.CHROME_CHANNEL } : {});
+  t.after(() => b.close());
+  const p = await b.newPage({ viewport: { width: 1550, height: 960 } });
+  p.setDefaultTimeout(3500);
+  await p.goto(pathToFileURL(resolve(process.env.TV_PREVIEW || 'artifacts/BlackPearl-TV-Test.html')).href);
+  const f = p.frames()[1];
+  await f.locator('main, .camera-viewer').first().waitFor();
+  await p.locator('#jump').selectOption({ label: 'Road trip' });
+  const track = await f.locator('.camera-scroll').boundingBox();
+  const x = track.x + track.width / 2,
+    y = track.y + track.height * 0.7;
+  const sort = f.locator('[data-focus=camera-sort]');
+  const slot = () => f.locator('.camera-grid :focus').getAttribute('data-slot').then(Number);
+  for (const action of ['wheel', 'page']) {
+    await f.locator('main').evaluate((el) => (el.scrollTop = 0));
+    await sort.click();
+    await f.locator('.slide-menu').waitFor();
+    await p.mouse.move(x, y);
+    if (action === 'wheel') await p.mouse.wheel(0, 1460);
+    else await p.mouse.click(x, y);
+    await f.locator('.slide-menu').waitFor({ state: 'hidden' });
+    // Allow any competing focus animation to finish.
+    await p.waitForTimeout(350);
+    assert.ok(await f.locator('main').evaluate((el) => el.scrollTop >= el.clientHeight));
+    const start = await slot();
+    await p.keyboard.press('ArrowRight', { delay: 40 });
+    assert.equal(await slot(), start + 1);
+  }
+});
+
+test('failed camera thumbnails retry when entering view without repeated offscreen reads', async (t) => {
+  const b = await chromium.launch(process.env.CHROME_CHANNEL ? { channel: process.env.CHROME_CHANNEL } : {});
+  t.after(() => b.close());
+  const p = await b.newPage({ viewport: { width: 1550, height: 960 } });
+  p.setDefaultTimeout(3500);
+  await p.goto(pathToFileURL(resolve(process.env.TV_PREVIEW || 'artifacts/BlackPearl-TV-Test.html')).href);
+  const f = p.frames()[1];
+  await f.locator('main, .camera-viewer').first().waitFor();
+  await p.locator('#jump').selectOption({ label: 'Road trip' });
+  await f.locator('.camera-grid').waitFor();
+  await f.evaluate(() => {
+    const host = window.TvReview.host;
+    const ask = host.ask.bind(host),
+      get = host.media.get.bind(host.media);
+    // Give two thumbnails fresh IDs even if the preview started in this folder.
+    host.ask = async (kind, args) => {
+      const result = await ask(kind, args);
+      if (kind === 'camera' && !args.offset) for (const i of [0, 33]) result.entries[i].id = 'retry' + i;
+      return result;
+    };
+    window.attempts = { 0: 0, 33: 0 };
+    host.media.get = async (key, signal) => {
+      const match = key.match(/^camera\/retry(0|33)\/thumb$/);
+      if (!match) return get(key, signal);
+      if (++window.attempts[match[1]] === 1) throw Error('temporary failure');
+      return get(key.replace('retry', 'travel'), signal);
+    };
+  });
+  await f.locator('[data-focus=camera-refresh]').click();
+  await f.waitForFunction(() => window.attempts[33] > 0);
+  const scroll = async (y) => {
+    await f.locator('main').evaluate((el, top) => (el.scrollTop = top), y);
+    await f.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  };
+  await scroll(85);
+  await scroll(175);
+  assert.deepEqual(await f.evaluate(() => window.attempts), { 0: 1, 33: 1 });
+  await scroll(1080);
+  await f.waitForFunction(() => document.querySelector('[data-slot="33"] img')?.naturalWidth);
+  await scroll(0);
+  await f.waitForFunction(() => document.querySelector('[data-slot="0"] img')?.naturalWidth);
+  assert.deepEqual(await f.evaluate(() => window.attempts), { 0: 2, 33: 2 });
 });

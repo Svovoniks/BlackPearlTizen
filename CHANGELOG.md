@@ -1,5 +1,10 @@
 # BlackPearl for Samsung TV
 
+## 0.1.8
+
+- My Camera loads the photos on screen first and prepares nearby rows as you scroll. Use the new scrollbar to drag or page through the grid with a pointer, then keep browsing with the remote.
+- When the grid is idle, compatible PCs prepare thumbnails for the rest of the open folder, including items beyond Show more. The TV leaves those previews on the PC until you get near them. Scrolling or opening a photo pauses the work.
+
 ## 0.1.7
 
 - Sort My Camera by filename or modification date, or put photos or videos first. The TV remembers your choice. Left and Right follow that order in the viewer, and slideshows keep their own order.

@@ -2039,6 +2039,40 @@ button.holding:focus {
   background: transparent;
   box-shadow: none;
 }
+.camera-scroll {
+  position: fixed;
+  right: 0.55vw;
+  top: 2.1vw;
+  bottom: 2.1vw;
+  width: 1.9vw;
+  cursor: pointer;
+  touch-action: none;
+}
+.camera-scroll::before,
+.camera-scroll i {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 35%;
+  right: 35%;
+  background: #ffffff20;
+  border-radius: 1vw;
+}
+.camera-scroll i {
+  bottom: auto;
+  background: #ffffff99;
+}
+.camera-scroll:hover i,
+.camera-scroll:active i {
+  background: var(--accent);
+  left: 29%;
+  right: 29%;
+}
+.camera-grid img:not([src]),
+.camera-grid img[src] + b {
+  display: none;
+}
 .camera-grid {
   grid-template-columns: repeat(5, minmax(0, 1fr));
 }
