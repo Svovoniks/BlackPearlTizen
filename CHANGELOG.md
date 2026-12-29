@@ -2,7 +2,7 @@
 
 ## 0.1.6
 
-- Browse photo and personal video folders from your paired PC in My Camera. On BlackPearl desktop 0.3.204 or later, add or mark a camera folder in Settings.
+- Browse photo and personal video folders from your paired PC in My Camera. On BlackPearl desktop 0.3.205 or later, add or mark a camera folder in Settings.
 - Start a slideshow from the current folder, or choose several folders. Subfolders are included. Set photo duration, transitions, playback order, repeat and video sound in dropdowns.
 - The TV prepares upcoming items, holds the last video frame for two seconds and waits for the next picture before changing slides. Slide fades the previous picture to black as the next one moves into place.
 - In the gallery, hold Right to select and Left to go back. During playback, use Left and Right to skip, Down to pause or play and Up to return.
