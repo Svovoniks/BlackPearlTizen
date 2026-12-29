@@ -1,5 +1,5 @@
 import { render } from 'preact';
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import QRCode from 'qrcode';
 import { Link, type Message } from './link';
 import { Player, nextDelaySeconds, playbackReplaced, time, trackName } from './player';
@@ -26,7 +26,16 @@ import {
   type Deck,
   type Shelf
 } from './catalog';
-import { CameraShow, choices, chooseOption, cameraFiles, settings as slideSettings } from './camera';
+import {
+  CameraShow,
+  choices,
+  chooseOption,
+  cameraFiles,
+  settings as cameraOptions,
+  gridSort,
+  gridItems,
+  cameraThumbnail
+} from './camera';
 import './tv.css';
 
 const root = document.getElementById('app')!;
@@ -678,7 +687,7 @@ async function play(e: Message, position?: number) {
   if (tab === 'My Camera') {
     arrows.cancel();
     cancelSlides();
-    if (cameraMenu >= 0) page().focus = 'slide-' + cameraMenu;
+    if (cameraMenu >= 0) page().focus = pickerId(cameraMenu);
     cameraMenu = -1;
   }
   await player.open(e, position);
@@ -795,10 +804,10 @@ function input(key: string) {
     if (key === 'OK') description.click();
     else if (key === 'Left' || key === 'Right') {
       const next = cameraMenu + (key === 'Left' ? -1 : 1);
-      if (slideSettings[next]) menuFor(next);
+      if (cameraMenu !== gridSort && next !== gridSort && cameraOptions[next]) menuFor(next);
     } else if (key === 'Down' || key === 'Up') {
       const next = Number(description.dataset.value || choices[cameraMenu]) + (key === 'Up' ? -1 : 1);
-      if (next > 0 && next < slideSettings[cameraMenu].length) focus('slide-value-' + next);
+      if (next > 0 && next < cameraOptions[cameraMenu].length) focus('slide-value-' + next);
     }
     return;
   }
@@ -995,8 +1004,10 @@ function Poster({ item, wide = false }: { item: Message; wide?: boolean }) {
     const loadImage = () => {
       if (pending) return;
       const request = (pending = new AbortController());
-      owner.media
-        .get(item.camera || 'art/' + item.artwork + (wide ? '/1120' : '/360'), request.signal)
+      const read = item.camera
+        ? cameraThumbnail(owner, item.camera, request.signal)
+        : owner.media.get('art/' + item.artwork + (wide ? '/1120' : '/360'), request.signal);
+      read
         .then((data) => {
           if (request.signal.aborted) return;
           src = URL.createObjectURL(new Blob([data], { type: 'image/jpeg' }));
@@ -1017,7 +1028,7 @@ function Poster({ item, wide = false }: { item: Message; wide?: boolean }) {
             set('');
           }
         },
-        { root: main, rootMargin: '65% 0px' }
+        { root: main, rootMargin: item.camera ? '20% 0px' : '65% 0px' }
       );
       observer.observe(frame.current);
     } else loadImage();
@@ -1955,10 +1966,13 @@ function Browse({ p }: { p: Page }) {
     </>
   );
 }
+function pickerId(i: number) {
+  return i === gridSort ? 'camera-sort' : 'slide-' + i;
+}
 function menuFor(index: number) {
   const previous = cameraMenu;
   cameraMenu = index;
-  draw(index < 0 ? 'slide-' + previous : 'slide-value-' + choices[index]);
+  draw(index < 0 ? pickerId(previous) : 'slide-value-' + choices[index]);
 }
 function cancelSlides() {
   if (!preparing) return;
@@ -2020,7 +2034,45 @@ function closeViewer(restoreGrid = true) {
   viewer = undefined;
   if (restoreGrid) restore();
 }
+function CameraPicker({ i }: { i: number }) {
+  const values = cameraOptions[i];
+  return (
+    <div class="slide-picker">
+      <button
+        data-focus={pickerId(i)}
+        aria-expanded={cameraMenu === i}
+        aria-haspopup="listbox"
+        onClick={() => menuFor(cameraMenu === i ? -1 : i)}
+      >
+        {values[0]} <strong>{values[choices[i]]}</strong>
+        <Icon name="down" />
+      </button>
+      {cameraMenu === i && (
+        <div class="slide-menu" role="listbox" aria-label={values[0]} data-modal>
+          {values.slice(1).map((value, j) => (
+            <button
+              key={value}
+              role="option"
+              aria-selected={choices[i] === j + 1}
+              data-focus={'slide-value-' + (j + 1)}
+              data-value={j + 1}
+              onClick={() => {
+                chooseOption(i, j + 1);
+                menuFor(-1);
+              }}
+            >
+              {value}
+              {choices[i] === j + 1 && <Icon name="check" />}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 function Camera({ p }: { p: Page }) {
+  const sort = choices[gridSort];
+  const items = useMemo(() => gridItems(p.items, sort), [p.items, sort]);
   const limit = p.cameraLimit || 60;
   const media = picked.size > 0 || p.items.some((e) => link?.cameraFolders || e.level !== 'folder');
   return (
@@ -2032,6 +2084,7 @@ function Camera({ p }: { p: Page }) {
           </button>
         )}
         <h1 class="camera-title">{p.title}</h1>
+        <CameraPicker i={gridSort} />
         <button data-focus="camera-refresh" aria-label="Refresh" onClick={() => void load()}>
           <Icon name="restart" />
         </button>
@@ -2041,7 +2094,7 @@ function Camera({ p }: { p: Page }) {
             aria-pressed={selecting}
             onClick={() => {
               selecting = !selecting;
-              draw(selecting && p.items[0]?.level === 'folder' ? 'first' : 'camera-select');
+              draw(selecting && items[0]?.level === 'folder' ? 'first' : 'camera-select');
             }}
           >
             <Icon name={selecting ? 'check' : 'folder'} />
@@ -2066,38 +2119,8 @@ function Camera({ p }: { p: Page }) {
       </div>
       {cameraSettings && (
         <div class="slide-options">
-          {slideSettings.map((values, i) => (
-            <div class="slide-picker" key={i}>
-              <button
-                data-focus={'slide-' + i}
-                aria-expanded={cameraMenu === i}
-                aria-haspopup="listbox"
-                onClick={() => menuFor(cameraMenu === i ? -1 : i)}
-              >
-                {values[0]} <strong>{values[choices[i]]}</strong>
-                <Icon name="down" />
-              </button>
-              {cameraMenu === i && (
-                <div class="slide-menu" role="listbox" aria-label={values[0]} data-modal>
-                  {values.slice(1).map((value, j) => (
-                    <button
-                      key={value}
-                      role="option"
-                      aria-selected={choices[i] === j + 1}
-                      data-focus={'slide-value-' + (j + 1)}
-                      data-value={j + 1}
-                      onClick={() => {
-                        chooseOption(i, j + 1);
-                        menuFor(-1);
-                      }}
-                    >
-                      {value}
-                      {choices[i] === j + 1 && <Icon name="check" />}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
+          {cameraOptions.slice(0, gridSort).map((_, i) => (
+            <CameraPicker key={i} i={i} />
           ))}
         </div>
       )}
@@ -2150,7 +2173,7 @@ function Camera({ p }: { p: Page }) {
       ) : (
         <>
           <div class="grid camera-grid">
-            {p.items.slice(0, limit).map((e, i) => (
+            {items.slice(0, limit).map((e, i) => (
               <button
                 key={e.id}
                 class="card"
@@ -2162,7 +2185,7 @@ function Camera({ p }: { p: Page }) {
                     if (selecting) return pickFolder(e.id, e.title);
                     cameraSettings = false;
                     push(e.title, { folder: e.id });
-                  } else openViewer(e);
+                  } else openViewer(e, items);
                 }}
               >
                 <span class="cover">
@@ -2193,7 +2216,7 @@ function Camera({ p }: { p: Page }) {
               data-focus="camera-more"
               onClick={() => {
                 p.cameraLimit = limit + 60;
-                draw('file-' + p.items[limit].id);
+                draw('file-' + items[limit].id);
               }}
             >
               Show more

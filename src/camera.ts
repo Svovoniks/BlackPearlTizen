@@ -6,9 +6,11 @@ export const settings = [
   ['Transition', 'Fade', 'Slide', 'Cut'],
   ['Order', 'Name', 'Oldest first', 'Newest first', 'Shuffle'],
   ['Repeat', 'Off', 'On'],
-  ['Video sound', 'On', 'Off']
+  ['Video sound', 'On', 'Off'],
+  ['Sort', 'Name A–Z', 'Name Z–A', 'Newest first', 'Oldest first', 'Photos first', 'Videos first']
 ];
-export const choices = [3, 1, 1, 1, 1];
+export const gridSort = settings.length - 1;
+export const choices = [3, 1, 1, 1, 1, 1];
 try {
   const saved = JSON.parse(localStorage.getItem('camera-slides') || '[]');
   settings.forEach((options, i) => {
@@ -21,6 +23,40 @@ export function chooseOption(i: number, value: number) {
     localStorage.setItem('camera-slides', JSON.stringify(choices));
   } catch {}
 }
+// The PC supplies a name-ordered snapshot. Keep it intact for slideshow
+// order, and use the same sorted view for both the grid and manual steps.
+export function gridItems(entries: Message[], sort: number) {
+  if (sort === 1) return entries;
+  const folders = entries.filter((e) => e.level === 'folder');
+  const files = entries.filter((e) => e.level !== 'folder');
+  if (sort === 2) {
+    folders.reverse();
+    files.reverse();
+  } else if (sort === 3 || sort === 4) {
+    files.sort((a, b) => (a.modified - b.modified) * (sort === 3 ? -1 : 1));
+  } else {
+    const first = sort === 5 ? 'photo' : 'video';
+    files.sort((a, b) => Number(b.level === first) - Number(a.level === first));
+  }
+  return folders.concat(files);
+}
+
+// Keep compressed thumbnails only for this PC connection. The PC includes
+// the modification time in each ID, so refreshed items get fresh pictures.
+const thumbnails = new WeakMap<Link, Map<string, ArrayBuffer>>();
+export async function cameraThumbnail(owner: Link, key: string, signal: AbortSignal) {
+  let cache = thumbnails.get(owner);
+  if (!cache) thumbnails.set(owner, (cache = new Map()));
+  const hit = cache.get(key);
+  const bytes = hit || (await owner.media.get(key, signal));
+  if (!signal.aborted && bytes.byteLength <= 256 * 1024) {
+    cache.delete(key);
+    cache.set(key, bytes);
+    if (cache.size > 100) cache.delete(cache.keys().next().value!);
+  }
+  return bytes;
+}
+
 // Read the host snapshot in full so shuffle and date order span all batches.
 export async function cameraFiles(owner: Link, selection: Message, current: () => boolean) {
   const items: Message[] = [];
