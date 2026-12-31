@@ -2,7 +2,8 @@ import { render } from 'preact';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import QRCode from 'qrcode';
 import { Link, type Message } from './link';
-import { Player, nextDelaySeconds, playbackReplaced, time, trackName } from './player';
+import { Player, nextDelaySeconds, playbackReplaced, time } from './player';
+import { selectedTrack, trackLabel } from './tracks';
 import { Timeline } from './timeline';
 import { addressOf, manageScreenSaver, newCode, readPair, registerKeys, savePair, type Pair } from './platform';
 import { arrowShortcuts, focus, focusBelow, move, keyNames } from './navigation';
@@ -413,7 +414,7 @@ async function command(m: Message) {
           await player.step(m.action === 'previous');
           break;
         case 'loop':
-          player.loop = (player.loop + 1) % 3;
+          player.cycleLoop();
           break;
         case 'audio':
         case 'subtitle':
@@ -2652,6 +2653,15 @@ function UpNext({ p }: { p: Player }) {
   );
 }
 
+function TrackLabel({ name, detail, id }: { name: string; detail: string; id?: string }) {
+  return (
+    <span class="track-label" id={id}>
+      <span>{name}</span>
+      {detail && <span class="track-detail">{detail}</span>}
+    </span>
+  );
+}
+
 function Playback({ p }: { p: Player }) {
   const s = p.stream;
   if (p.loading || !s)
@@ -2748,24 +2758,26 @@ function Playback({ p }: { p: Player }) {
                 key={k}
                 data-focus={k}
                 aria-label={names[k]}
+                aria-describedby={'current-' + k}
                 aria-expanded={sheet === k}
                 onClick={() => show(k)}
               >
                 <Icon name={k} />
-                {k === 'quality' ? s.quality : names[k]}
+                {k === 'quality' ? (
+                  <span id="current-quality">{s.quality}</span>
+                ) : (
+                  <TrackLabel id={'current-' + k} {...selectedTrack(s, k, names[k])} />
+                )}
               </button>
             ))}
             <button
-              class="loop"
+              class="round loop"
               data-focus="loop"
               aria-label={'Loop · ' + ['Off', 'All', 'One'][p.loop]}
-              onClick={() => {
-                p.loop = (p.loop + 1) % 3;
-                draw();
-              }}
+              aria-pressed={p.loop !== 0}
+              onClick={() => p.cycleLoop()}
             >
-              <Icon name="loop" />
-              {['Off', 'All', 'One'][p.loop]}
+              <Icon name={['loopOff', 'loop', 'loopOne'][p.loop]} />
             </button>
             <button class="round" data-focus="stop" aria-label="Stop" onClick={() => p.stop()}>
               <Icon name="stop" />
@@ -2798,7 +2810,11 @@ function Playback({ p }: { p: Player }) {
                     run(p.change(k, t.index));
                   }}
                 >
-                  <span>{t.title ? [t.title, t.layout].filter(Boolean).join('  ·  ') : trackName(t)}</span>
+                  {sheet === 'quality' || t.index === -1 ? (
+                    <span>{t.title}</span>
+                  ) : (
+                    <TrackLabel {...trackLabel(t)} />
+                  )}
                   {match && <Icon name="check" />}
                 </button>
               );

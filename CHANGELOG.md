@@ -1,5 +1,10 @@
 # BlackPearl for Samsung TV
 
+## 0.1.12
+
+- The player now shows the selected audio and subtitle languages alongside details such as 5.1 and SDH. The subtitle button shows Off when subtitles are available but disabled.
+- Repeat uses a fixed-size icon for off, repeat all and repeat one. Switching modes keeps the other controls in place, and the icon updates when you change repeat from your phone while playback is paused.
+
 ## 0.1.11
 
 - Mark an episode, a season or an entire show as watched or unwatched. The selected episode determines the action. Season and show changes ask for confirmation.

@@ -133,6 +133,103 @@ test('offline TV preview supports the remote, menus and a mixed slideshow', asyn
   assert.deepEqual(errors, []);
 });
 
+test('player languages use normal remote controls and repeat stays icon-only at a fixed size', async (t) => {
+  const b = await chromium.launch(process.env.CHROME_CHANNEL ? { channel: process.env.CHROME_CHANNEL } : {});
+  t.after(() => b.close());
+  const p = await b.newPage({ viewport: { width: 1550, height: 910 } });
+  p.setDefaultTimeout(4500);
+  await p.goto(pathToFileURL(resolve(process.env.TV_PREVIEW || 'artifacts/BlackPearl-TV-Test.html')).href);
+  const f = p.frames()[1];
+  await f.locator('#app').waitFor();
+  const visit = (label) => p.locator('#jump').selectOption({ label });
+  const key = (dir, delay = 35) => p.keyboard.press('Arrow' + dir, { delay });
+  const select = () => p.keyboard.press('Enter');
+  const focused = (id) => f.locator('[data-focus="' + id + '"]:focus').waitFor();
+  const audio = f.locator('#current-audio');
+  const subtitles = f.locator('#current-subtitle');
+  await visit('Player');
+  await focused('toggle');
+  assert.match(await audio.innerText(), /^Japanese\s+5\.1$/);
+  assert.equal(await subtitles.innerText(), 'English');
+  assert.ok(
+    await audio
+      .locator('span')
+      .first()
+      .evaluate((el) => el.scrollWidth <= el.clientWidth)
+  );
+  for (let i = 0; i < 3; i++) await key('Right');
+  await focused('audio');
+  // With shortcuts off, a long Right still navigates and never selects.
+  await key('Right', 830);
+  await focused('subtitle');
+  assert.equal(await f.locator('.tray').count(), 0);
+  await key('Left');
+  await select();
+  await focused('option');
+  await key('Left', 830);
+  await focused('option');
+  await key('Down');
+  await p.keyboard.press('Escape');
+  await focused('audio');
+  assert.match(await audio.innerText(), /^Japanese/);
+  await select();
+  await key('Down');
+  await select();
+  await focused('audio');
+  assert.match(await audio.innerText(), /^English\s+Stereo$/);
+  await key('Right');
+  await focused('subtitle');
+  await select();
+  await key('Down');
+  await select();
+  await focused('subtitle');
+  assert.match(await subtitles.innerText(), /^English\s+SDH$/);
+  await select();
+  await f.locator('.options button:focus[aria-pressed=true]').filter({ hasText: 'SDH' }).waitFor();
+  await key('Up');
+  await key('Up');
+  await select();
+  await focused('subtitle');
+  assert.equal(await subtitles.innerText(), 'Off');
+  assert.equal(await f.locator('.caption').count(), 0);
+
+  const repeat = f.locator('[data-focus=loop]');
+  const bounds = () => repeat.evaluate((button) => button.getBoundingClientRect().toJSON());
+  const original = await bounds();
+  const icons = new Set();
+  const checkRepeat = async (mode) => {
+    assert.equal(await repeat.innerText(), '');
+    assert.equal(await repeat.getAttribute('aria-label'), 'Loop · ' + mode);
+    assert.deepEqual(await bounds(), original);
+    icons.add(await repeat.locator('path').getAttribute('d'));
+  };
+  await checkRepeat('Off');
+  await key('Right');
+  await key('Right');
+  await focused('loop');
+  await select();
+  await checkRepeat('All');
+  await repeat.click();
+  await checkRepeat('One');
+  assert.equal(icons.size, 3);
+  await f.evaluate(() => window.TvReview.command({ controller: 'phone', request: 1, action: 'loop' }));
+  await checkRepeat('Off');
+
+  await visit('Controls');
+  const shortcuts = f.locator('[data-focus=hold-actions]');
+  assert.equal(await shortcuts.getAttribute('aria-checked'), 'false');
+  await shortcuts.click();
+  await visit('Subtitles');
+  await key('Down');
+  await key('Left', 830);
+  await focused('subtitle');
+  assert.equal(await subtitles.innerText(), 'English');
+  await key('Right', 830);
+  await f.locator('.options button').filter({ hasText: 'German' }).click();
+  await focused('subtitle');
+  assert.equal(await subtitles.innerText(), 'German');
+});
+
 test('four arrows cover recursive playback, settings and folder selection with default preferences', async (t) => {
   const b = await chromium.launch(process.env.CHROME_CHANNEL ? { channel: process.env.CHROME_CHANNEL } : {});
   t.after(() => b.close());

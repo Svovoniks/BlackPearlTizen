@@ -251,12 +251,14 @@ const host = {
   }
 };
 const audioTracks = [
-  ['en', 'English', '5.1'],
+  ['jpn', null, '5.1'],
+  ['eng', 'English', 'Stereo'],
   ['fr', 'French', 'Stereo'],
-  ['es', 'Spanish', 'Stereo']
+  ['es', 'Spanish', 'Stereo'],
+  ['eng', 'Director’s commentary', 'Stereo']
 ].map(([language, title, layout], index) => ({ index, language, title, layout }));
 const subtitleTracks = [
-  ['en', 'English'],
+  ['eng', null],
   ['en', 'English SDH'],
   ['fr', 'French'],
   ['es', 'Spanish'],
@@ -623,6 +625,7 @@ function go(to, initial = false) {
     to === 'Ending' ? episode.runtimeMinutes * 60000 - 2000 : 1368000
   );
   stopped = to !== 'Ending';
+  if (to === 'Player') player.change('subtitle', 0);
   if (to === 'Up next' || to === 'Ending') player.autoplay = true;
   if (to === 'Up next') return endEpisode();
   sheet = { Subtitles: 'subtitle', Audio: 'audio', Quality: 'quality' }[to] || '';

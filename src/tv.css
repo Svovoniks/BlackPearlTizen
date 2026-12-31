@@ -1414,6 +1414,34 @@ video {
   height: 3.55vw;
   border-radius: 2vw;
 }
+.transport button[aria-expanded] {
+  max-width: 20vw;
+  min-width: 0;
+}
+.transport .loop[aria-pressed='true']:not(:focus) {
+  color: var(--accent);
+}
+.track-label {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+}
+.track-label > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.track-label > span:first-child:not(:only-child) {
+  flex: none;
+  max-width: 11vw;
+}
+.options .track-label > span:first-child:not(:only-child) {
+  max-width: 16vw;
+}
+.track-detail {
+  margin-left: 0.56vw;
+  font-weight: 400;
+  opacity: 0.78;
+}
 .transport button.round {
   background: transparent;
 }
@@ -1531,7 +1559,7 @@ video {
   text-align: left;
   font-weight: 500;
 }
-.options button span {
+.options button > span {
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -1739,6 +1767,9 @@ button:not(.card):not(.pick):active,
 button.holding:focus {
   transform: translateY(0.12vw) scale(0.98);
   box-shadow: inset 0 0.1vw 0.35vw #0004;
+}
+.transport button.round.loop {
+  transform: none;
 }
 .view-all .cover {
   background: linear-gradient(145deg, var(--tint), transparent), var(--panel);

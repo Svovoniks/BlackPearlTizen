@@ -472,6 +472,10 @@ export class Player {
     if (this.paused) await this.video.play();
     else this.video.pause();
   }
+  cycleLoop() {
+    this.loop = (this.loop + 1) % 3;
+    this.changed();
+  }
   seek(ms: number) {
     void this.seekTo(ms).catch((e) => this.notify(e.message));
   }

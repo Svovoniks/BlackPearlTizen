@@ -1,3 +1,4 @@
+const loop = 'M3 11V9q0-3 3-3h13m-3-3 3 3-3 3M21 13v2q0 3-3 3H5m3 3-3-3 3-3';
 const icons: Record<string, string> = {
   'My Camera': 'M2 7h5l2-3h6l2 3h5v13H2zM16 13a4 4 0 1 1-8 0 4 4 0 1 1 8 0',
   folder: 'M2 19V5h7l3 3h9v4M2 19l3-8h18l-3 8z',
@@ -21,7 +22,9 @@ const icons: Record<string, string> = {
   audio: 'M3 10h4l5-5v14l-5-5H3zM16 9q3 3 0 6M19 6q6 6 0 12',
   subtitle: 'M4 5h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V7q0-2 2-2zM6 11h3m4 0h5m-12 4h7m3 0h2',
   quality: 'M4 4h16v16H4z M8 8h8v8H8z',
-  loop: 'M3 11V9q0-3 3-3h13m-3-3 3 3-3 3M21 13v2q0 3-3 3H5m3 3-3-3 3-3',
+  loop,
+  loopOff: 'M3 3l18 18M3 11V9q0-3 3-3M10 6h9m-3-3 3 3-3 3M21 13v2q0 3-3 3M14 18H5m3 3-3-3 3-3',
+  loopOne: loop + 'M10.5 10.5 12.5 9v6',
   restart: 'M4 9a8.5 8.5 0 1 1 0 6M4 3v6h6',
   check: 'm5 12 4 4L19 6',
   spinner: 'M12 3a9 9 0 1 1-9 9',

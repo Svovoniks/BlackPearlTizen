@@ -82,7 +82,9 @@ During playback, press **Up** to focus the timeline, even when the controls are 
 
 When autoplay is on and another episode or queue item is available, **Up next** appears at the end. Choose **Play now**, **Cancel** to return to the library, or wait 15 seconds to continue automatically.
 
-Audio, subtitles and quality open above the player controls. Change autoplay and subtitle size under **Settings**. The size applies to text subtitles. Subtitles already embedded in video frames keep their original size.
+The speaker and subtitle buttons show the selected languages and track details such as **5.1** or **SDH**. **Off** means subtitles are available but disabled. Audio, subtitles and quality open above the player controls. The repeat icon cycles through off, repeat all and repeat one.
+
+Change autoplay and subtitle size under **Settings**. The size applies to text subtitles. Subtitles already embedded in video frames keep their original size.
 
 The app uses [Samsung WidgetData](https://developer.samsung.com/smarttv/develop/api-references/samsung-product-api-references/widgetdata-api.html) for its pairing credential. With that API unavailable, pairing lasts for the session. The TV needs WebRTC data channels, Web Crypto and Media Source Extensions with H.264/AAC playback. A firmware update by itself does not confirm all of these capabilities. **Settings → About this TV** displays the browser version.
 

@@ -65,9 +65,19 @@ test(
       '-map',
       '0',
       '-map',
+      '0:a:0',
+      '-map',
       '1',
       '-c',
       'copy',
+      '-metadata:s:a:0',
+      'language=jpn',
+      '-metadata:s:a:1',
+      'language=rus',
+      '-metadata:s:s:0',
+      'language=eng',
+      '-metadata:s:s:0',
+      'title=Full',
       // Keep encoder delay from growing a 40-second clip into an empty eleventh HLS segment.
       '-avoid_negative_ts',
       'disabled',
@@ -643,6 +653,8 @@ test(
     await hostCommand('manual-prepare');
     await send('subtitle', 0);
     assert.equal(await installing.count(), 0);
+    assert.match(await tv.locator('#current-audio').innerText(), /^Japanese/);
+    assert.match(await tv.locator('#current-subtitle').innerText(), /^English\s+Full$/);
     const sign = tv.locator('.caption').filter({ hasText: 'Platform four' });
     const dialogue = tv.locator('.caption').filter({ hasText: 'Where are you going?' });
     assert.equal(await sign.textContent(), 'Platform four');
@@ -659,6 +671,11 @@ test(
     );
     assert.equal(await warning.evaluate((el) => getComputedStyle(el).textAlign), 'left');
     await tv.screenshot({ path: 'artifacts/playing.png' });
+    // Audio switches reopen the stream. Keep both labels and restore the originating button.
+    await tv.locator('[data-focus="audio"]').click();
+    await tv.locator('.options button').filter({ hasText: 'Russian' }).click();
+    await tv.locator('[data-focus="audio"]:focus').filter({ hasText: 'Russian' }).waitFor();
+    assert.match(await tv.locator('#current-subtitle').innerText(), /^English\s+Full$/);
     await tv.locator('[data-focus="subtitle"]').click();
     const tray = await tv.locator('.tray').boundingBox();
     const dock = await tv.locator('.transport').boundingBox();
@@ -666,6 +683,7 @@ test(
     await tv.keyboard.press('Escape');
     await tv.locator('[data-focus="subtitle"]:focus').waitFor();
     await send('subtitle', -1);
+    assert.equal(await tv.locator('#current-subtitle').innerText(), 'Off');
     assert.equal(await tv.locator('.caption').count(), 0, 'turning subtitles off clears all lines while paused');
     // The slider takes both short and long horizontal presses. Do not trigger
     // the normal four-arrow shortcuts or seek the underlying stream mid-drag.

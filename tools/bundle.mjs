@@ -7,7 +7,7 @@ const xml = readFileSync('public/config.xml', 'utf8').replace(
   (_, prefix) => prefix + version
 );
 writeFileSync('dist/config.xml', xml);
-const notices = ['hls.js', 'mediabunny', 'preact', 'qrcode', 'dijkstrajs'].map((dep) => {
+const notices = ['hls.js', 'iso-639-2', 'mediabunny', 'preact', 'qrcode', 'dijkstrajs'].map((dep) => {
   const dir = 'node_modules/' + dep + '/';
   const name = readdirSync(dir).find((file) => /^license(\.md|\.txt)?$/i.test(file));
   const source =
