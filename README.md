@@ -2,7 +2,7 @@
 
 Browse a [BlackPearl](https://github.com/Svovoniks/BlackPearl) library on a Samsung TV and stream video from a Windows PC over your home network. Use the TV remote or control playback with [BlackPearl Mobile](https://github.com/Svovoniks/BlackPearlMobile) on Android. Playback continues if the phone disconnects.
 
-**Version 0.1.8** targets Tizen 6.0 or later on a local IPv4 network. Installation uses Samsung Developer Mode and your own TV signing profile. Playback has been tested in Chrome with a local PC host. Installation, playback and in-place updates on Samsung hardware still need verification.
+BlackPearl for Samsung TV targets Tizen 6.0 or later on a local IPv4 network. Installation uses Samsung Developer Mode and your own TV signing profile. Playback has been tested in Chrome with a local PC host. Installation, playback and in-place updates on Samsung hardware still need verification.
 
 ## Install on your TV
 
@@ -114,7 +114,7 @@ During playback, tap **Left** or **Right** for the previous or next file, **Down
 1. In BlackPearl for Windows **0.3.198 or later**, enable Phone remote in Settings → Profile. Under Samsung TV choose **Add Samsung TV**. Follow the on-screen Developer Mode instructions, enter the **Windows PC's address** on the TV and restart it. Find the TV or enter its address.
 2. Use [Samsung Certificate Manager](https://developer.samsung.com/smarttv/develop/getting-started/setting-up-sdk/creating-certificates.html) on a development machine to obtain an author and distributor certificate for the TV device ID. Keep the same author on every upgrade and back it up securely. If Samsung requires installation permission, use Device Manager on the development machine and switch the TV's host back to the Windows PC afterwards.
 3. Import the two password-protected .p12 files into BlackPearl. Keep the files and passwords private. The host saves the profile under the Windows user account. It needs no separate SDK, additional service or command line tools. Sign in only in Samsung's tools.
-4. Install the TV app and [pair it](#pair-and-browse). For an already paired TV, open BlackPearl on the TV, then choose **Settings → Profile → Paired phones and TVs → Manage TV** on Windows and save the signing profile. Enable automatic updates only after trying a manual installation on the hardware. To update manually, open the TV library and select **Check for TV update** under **Paired phones and TVs** on Windows. With automatic updates off, choose **Install** for the offered version. With support on both devices, manual updates skip the 90-second idle wait.
+4. Install the TV app and [pair it](#pair-and-browse). For an already paired TV, open BlackPearl on the TV, then choose **Settings → Profile → Paired phones and TVs → Manage TV** on Windows and save the signing profile. Enable automatic updates only after trying a manual installation on the hardware. To update manually, open the TV library and select **Check for TV update** under **Paired phones and TVs** on Windows. With automatic updates off, choose **Install** for the offered version. With them on, **Check for TV update** can install a newer version immediately. To skip the 90-second idle wait, use BlackPearl for Windows **0.3.215 or later** and TV app **0.1.10 or later**. When upgrading an older TV app, leave its library open without using the remote for 90 seconds once.
 
 Pairing and playback work independently of the update profile. BlackPearl for Windows uses the existing profile saved through **Manage TV** or **Save for updates**. If you have only paired the TV, save the profile once to enable installation.
 
@@ -168,4 +168,12 @@ BLACKPEARL_DESKTOP_SOURCE=/path/to/BlackPearl npm run test:integration
 
 The integration tests use generated clips, a disposable library and two browser contexts. They check pairing, permission denial, reconnect, search, series, queues, video conversion, subtitle placement, phone controls, continued playback, resume, revocation, the update prompt for a paired TV without a signing profile, and manual and automatic update readiness. The direct playback test exercises MP4 and MKV preparation, seeking, cancellation and decoder fallback in Chrome with a simulated transport. Release validation uses temporary keys and deliberately invalid cases. Testing installation requires a Samsung TV.
 
-To exercise CI signing locally after building the TV app, use .NET 10 and OpenSSL. Run `dotnet restore tools/Signing --locked-mode`, `dotnet build tools/Signing -c Release --no-restore` and `node --test test/signing.test.mjs test/publish.test.mjs test/configure.test.mjs`. With the integration host built and `BLACKPEARL_DESKTOP_SOURCE` set, the tests exercise the desktop verifier for both formats. The encrypted format dates from 0.3.197 and portable verification requires 0.3.198 or later. The Windows workflow runs `test/enrollment.ps1` with the built-in PowerShell and an empty tool search path.
+To exercise CI signing locally after building the TV app, use .NET 10 and run the following commands.
+
+```bash
+dotnet restore tools/Signing --locked-mode
+dotnet build tools/Signing -c Release --no-restore
+node --test test/signing.test.mjs test/publish.test.mjs test/configure.test.mjs
+```
+
+The tests use a disposable publisher key and a simulated GitHub CLI. With the integration host built and `BLACKPEARL_DESKTOP_SOURCE` set, they also verify the signed portable archive with the desktop code.

@@ -2,7 +2,7 @@
 
 ## 0.1.10
 
-- Start an update from BlackPearl for Windows while the TV library is open, even if you just used the remote. Automatic updates still wait for 90 seconds of inactivity. Installing this version from an older TV app still needs that wait once.
+- Start an update from BlackPearl for Windows 0.3.215 or later while the TV library is open, even if you just used the remote. Automatic updates still wait for 90 seconds of inactivity. Installing this version from an older TV app still needs that wait once.
 - Windows now signs updates using the Samsung profile saved through **Manage TV**. Existing pairings and saved profiles stay in place. If you used only the old PowerShell setup, save a profile in **Manage TV** to receive updates.
 
 ## 0.1.9
