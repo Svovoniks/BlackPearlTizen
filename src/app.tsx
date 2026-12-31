@@ -248,10 +248,10 @@ function connect() {
           }
           player = new Player(video, attempt, changed, toast);
           player.autoplay = autoplay;
-          report();
           load();
+          report();
         } else if (m.type === 'tv-command') void command(m);
-        else if (m.type === 'tv-prepare' && idle()) {
+        else if (m.type === 'tv-prepare' && canUpdate() && (m.manual === true || idleLongEnough())) {
           updateUntil = Date.now() + 75000;
           draw();
           attempt.send({ type: 'tv-ready', nonce: m.nonce });
@@ -316,7 +316,9 @@ function changed() {
   }
   draw();
 }
-function idle() {
+// The PC schedules from a heartbeat, but staging may take time. Recheck
+// everything at tv-prepare, including for a manual desktop request.
+function canUpdate() {
   return (
     !document.hidden &&
     phase === 'online' &&
@@ -325,19 +327,26 @@ function idle() {
     !page().detail &&
     !player?.active &&
     !viewer &&
-    Date.now() - lastInput > 90000 &&
+    !preparing &&
+    cameraMenu < 0 &&
     Date.now() > updateUntil
   );
 }
+function idleLongEnough() {
+  return Date.now() - lastInput > 90000;
+}
 function report() {
-  if (player && phase === 'online')
+  if (player && phase === 'online') {
+    const manualUpdateReady = canUpdate();
     link?.send({
       type: 'tv-state',
       revision: ++revision,
       state: viewer ? { ...player.status(), title: '', id: undefined, audio: [], subtitle: [] } : player.status(),
-      idle: idle(),
+      idle: manualUpdateReady && idleLongEnough(),
+      manualUpdateReady,
       version: __VERSION__
     });
+  }
 }
 setInterval(() => {
   report();

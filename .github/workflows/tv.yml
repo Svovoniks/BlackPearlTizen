@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish a portable release and any configured private widget
+        description: Publish a portable TV release
         type: boolean
         default: false
 
@@ -34,7 +34,7 @@ jobs:
       - run: npm test
       - run: dotnet restore tools/Signing --locked-mode
       - run: dotnet build tools/Signing --no-restore -c Release
-      - name: Exercise signing, encryption and publishing with disposable keys
+      - name: Exercise signing and publishing with disposable keys
         run: node --test test/signing.test.mjs test/publish.test.mjs test/configure.test.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
@@ -44,19 +44,8 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  enrollment:
-    runs-on: windows-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Enroll a test TV with built-in Windows PowerShell
-        shell: powershell
-        run: ./test/enrollment.ps1
-
   sign:
-    needs: [build, enrollment]
+    needs: build
     if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
     environment: tv-signing
     runs-on: ubuntu-latest
@@ -78,28 +67,12 @@ jobs:
         env:
           TV_RELEASE_PEM: ${{ secrets.TV_RELEASE_PEM }}
         run: dotnet tools/Signing/bin/Release/net10.0/Signing.dll --portable input/BlackPearlTizen-*-unsigned.zip feed
-      - name: Include an encrypted widget when a private Samsung profile is configured
-        env:
-          TV_AUTHOR_P12: ${{ secrets.TV_AUTHOR_P12 }}
-          TV_AUTHOR_PASSWORD: ${{ secrets.TV_AUTHOR_PASSWORD }}
-          TV_DISTRIBUTOR_P12: ${{ secrets.TV_DISTRIBUTOR_P12 }}
-          TV_DISTRIBUTOR_PASSWORD: ${{ secrets.TV_DISTRIBUTOR_PASSWORD }}
-          TV_RELEASE_PEM: ${{ secrets.TV_RELEASE_PEM }}
-          TV_FEED_KEY: ${{ secrets.TV_FEED_KEY }}
-        run: |
-          umask 077
-          if [[ -n "$TV_AUTHOR_P12$TV_DISTRIBUTOR_P12$TV_AUTHOR_PASSWORD$TV_DISTRIBUTOR_PASSWORD" ]]; then
-            dotnet tools/Signing/bin/Release/net10.0/Signing.dll input/BlackPearlTizen-*-unsigned.zip private
-            cp private/* feed/
-          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: signed-release
           path: |
             feed/portable.json
             feed/BlackPearl-*-portable.zip
-            feed/manifest.json
-            feed/BlackPearl-*.wgt.enc
           if-no-files-found: error
           retention-days: 1
 

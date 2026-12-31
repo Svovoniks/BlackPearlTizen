@@ -12,4 +12,6 @@ writeFileSync(join(directory, 'release-key.pem'), privateKey.export({ type: 'pkc
 writeFileSync(join(directory, 'release-public.pem'), publicKey.export({ type: 'spki', format: 'pem' }), {
   flag: 'wx'
 });
-console.log('Keep release-key.pem private. Enroll PCs with release-public.pem.');
+console.log(
+  'Keep release-key.pem private. The TV repository and desktop app must pin the same release-public.pem.'
+);

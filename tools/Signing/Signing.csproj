@@ -6,7 +6,4 @@
     <Nullable>enable</Nullable>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
-  <ItemGroup>
-    <PackageReference Include="TizenSdb.Core" Version="1.1.9" />
-  </ItemGroup>
 </Project>
