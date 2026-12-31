@@ -134,7 +134,7 @@ async function* fragments(packets: Packets, signal: AbortSignal) {
     if (!mime) {
       if (track.isVideoTrack()) {
         const source = new EncodedVideoPacketSource((await track.getCodec())!);
-        output.addVideoTrack(source);
+        output.addVideoTrack(source, { rotation: await track.getRotation() });
         const decoderConfig = (await track.getDecoderConfig())!;
         mime = 'video/mp4; codecs="' + decoderConfig.codec + '"';
         add = (p) => source.add(p, { decoderConfig });
