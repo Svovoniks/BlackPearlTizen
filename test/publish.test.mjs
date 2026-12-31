@@ -59,46 +59,30 @@ if(group==='api'){
 `,
     { mode: 0o700 }
   );
-  const name = 'BlackPearl-' + version + '.wgt.enc',
-    bytes = Buffer.alloc(64);
+  // Stale output in the staging directory must never become a release asset.
+  writeFileSync(join(dir, 'manifest.json'), 'old metadata');
+  writeFileSync(join(dir, 'BlackPearl-' + version + '.wgt.enc'), 'old package');
   const sha = (data) => createHash('sha256').update(data).digest('hex');
-  const run = (env = {}, change = {}, asset = bytes) => {
+  const run = (env = {}, change = {}, asset = archive) => {
     rmSync(join(temp, 'calls'), { force: true });
-    const payload = Buffer.from(
-      JSON.stringify({
-        channel: 'private',
-        appId: 'BPearlTV01.BlackPearl',
-        version,
-        package: name,
-        encrypted: true,
-        encryptedSha256: sha(bytes),
-        expires: '2099-01-01T00:00:00Z',
-        minHost: '0.3.197',
-        ...change
-      })
-    ).toString('base64');
     const pub = Buffer.from(
       JSON.stringify({
-        ...JSON.parse(Buffer.from(payload, 'base64')),
+        appId: 'BPearlTV01.BlackPearl',
+        version,
+        expires: '2099-01-01T00:00:00Z',
         channel: 'portable',
         minHost: '0.3.198',
         encrypted: false,
         package: portableName,
-        sha256: sha(archive)
+        sha256: sha(archive),
+        ...change
       })
     ).toString('base64');
     writeFileSync(
       join(dir, 'portable.json'),
       env.BAD_KEY ? JSON.stringify({ payload: pub, signature: 'junk' }) : envelope(pub)
     );
-    writeFileSync(join(dir, portableName), env.BAD_ARCHIVE ? bytes : archive);
-    if (env.PUBLIC_ONLY) {
-      rmSync(join(dir, 'manifest.json'), { force: true });
-      rmSync(join(dir, name), { force: true });
-    } else {
-      writeFileSync(join(dir, 'manifest.json'), envelope(payload));
-      writeFileSync(join(dir, name), asset);
-    }
+    writeFileSync(join(dir, portableName), asset);
     return spawnSync(process.execPath, [resolve('tools/publish-release.mjs')], {
       cwd: temp,
       encoding: 'utf8',
@@ -113,17 +97,17 @@ if(group==='api'){
       }
     });
   };
-  const plaintext = Buffer.concat([Buffer.from('504b0304', 'hex'), Buffer.alloc(60)]);
+  const invalidZip = Buffer.alloc(64);
   for (const args of [
     [{ BAD_KEY: 'yes' }],
-    [{ BAD_ARCHIVE: 'yes' }],
+    [{}, { channel: 'private' }],
     [{ TAGS: 'v0.1.10' }],
     [{ RELEASES: 'v0.2.0' }],
     [{ GITHUB_REF: 'refs/heads/topic' }],
-    [{}, { encrypted: false }],
+    [{}, { encrypted: true }],
     [{}, { package: 'extra.p12' }],
-    [{}, {}, Buffer.alloc(64, 1)],
-    [{}, { encryptedSha256: sha(plaintext) }, plaintext],
+    [{}, { sha256: sha(Buffer.alloc(64, 1)) }],
+    [{}, { sha256: sha(invalidZip) }, invalidZip],
     [{}, { expires: '2020-01-01T00:00:00Z' }]
   ]) {
     assert.notEqual(run(...args).status, 0);
@@ -140,30 +124,13 @@ if(group==='api'){
   assert.equal(release.targetCommitish, commit);
   assert.deepEqual(
     release.assets.map((a) => a.name),
-    ['portable.json', portableName, 'manifest.json', name, 'SHA256SUMS.txt']
+    ['portable.json', portableName, 'SHA256SUMS.txt']
   );
   assert.equal(
     read('SHA256SUMS.txt'),
-    sha(read('portable.json')) +
-      '  portable.json\n' +
-      sha(archive) +
-      '  ' +
-      portableName +
-      '\n' +
-      sha(read('manifest.json')) +
-      '  manifest.json\n' +
-      sha(bytes) +
-      '  ' +
-      name +
-      '\n'
+    sha(read('portable.json')) + '  portable.json\n' + sha(archive) + '  ' + portableName + '\n'
   );
   assert.match(read('notes'), /New feature/);
   assert.doesNotMatch(read('notes'), /Earlier changes/);
-  const portable = run({ PUBLIC_ONLY: 'yes' });
-  assert.equal(portable.status, 0, portable.stderr);
-  assert.deepEqual(
-    JSON.parse(read('draft')).assets.map((a) => a.name),
-    ['portable.json', portableName, 'SHA256SUMS.txt']
-  );
   assert.doesNotMatch(read('notes'), /encrypted widget/);
 });

@@ -4,9 +4,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
 import { resolve } from 'node:path';
-import { mkdirSync, mkdtempSync, copyFileSync, readFileSync, writeFileSync, rmSync, existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { strToU8, zipSync } from 'fflate';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
 import { build } from 'esbuild';
@@ -86,50 +84,12 @@ test(
       '-y',
       'artifacts/poster.jpg'
     ]);
-    // Exercise the real PC planner, downloader, verifier, ready handshake and installer arguments.
-    // The SDK stand-in records calls locally. It cannot contact or modify a TV.
-    const temp = mkdtempSync(resolve(tmpdir(), 'bp-update-'));
-    t.after(() => rmSync(temp, { force: true, recursive: true }));
-    const feed = resolve(temp, 'feed'),
-      keys = resolve(temp, 'keys');
-    execFileSync(process.execPath, ['tools/create-keys.mjs', keys]);
-    const xml = readFileSync('dist/config.xml', 'utf8').replace(
-      /(<widget [^>]*?version=")[^"]+/,
-      (_, prefix) => prefix + '9.8.7'
-    );
-    const mock = resolve(temp, 'widget.wgt');
-    writeFileSync(
-      mock,
-      zipSync({
-        'config.xml': strToU8(xml),
-        'author-signature.xml': strToU8('fixture'),
-        'signature1.xml': strToU8('fixture')
-      })
-    );
-    execFileSync(process.execPath, ['tools/release.mjs', mock, resolve(keys, 'release-key.pem'), feed]);
-    copyFileSync(resolve(keys, 'release-public.pem'), resolve(feed, 'release-public.pem'));
-    const sdk = resolve(temp, process.platform === 'win32' ? 'sdk.bat' : 'sdk');
-    const calls = resolve(temp, 'calls.txt');
-    writeFileSync(
-      sdk,
-      process.platform === 'win32'
-        ? '@echo off\r\necho %* >> "%BP_TEST_LOG%"\r\necho installed successfully\r\n'
-        : '#!/bin/sh\necho "$@" >> "$BP_TEST_LOG"\necho installed successfully\n',
-      { mode: 0o700 }
-    );
     const host = spawn(
       'dotnet',
-      [
-        'test/Host/bin/Debug/net10.0/Host.dll',
-        resolve('artifacts/reel.mkv'),
-        resolve('artifacts/poster.jpg'),
-        feed,
-        sdk
-      ],
+      ['test/Host/bin/Debug/net10.0/Host.dll', resolve('artifacts/reel.mkv'), resolve('artifacts/poster.jpg')],
       {
         env: {
           ...process.env,
-          BP_TEST_LOG: calls,
           BLACKPEARL_DIAGNOSTICS: resolve('artifacts/diag'),
           BLACKPEARL_FFMPEG: process.env.BLACKPEARL_FFMPEG || '/usr/bin/ffmpeg',
           BLACKPEARL_DATA: resolve('artifacts/scratch')
@@ -241,9 +201,10 @@ test(
     );
     const ask = (type, data = {}) => phone.evaluate(([type, data]) => window.link.ask(type, data), [type, data]);
     const hostCommand = async (action) => {
+      const start = logs.length;
       host.stdin.write(action + '\n');
-      for (let i = 0; i < 40 && !logs.includes(action); i++) await new Promise((r) => setTimeout(r, 50));
-      assert.ok(logs.includes(action));
+      for (let i = 0; i < 40 && !logs.includes(action, start); i++) await new Promise((r) => setTimeout(r, 50));
+      assert.ok(logs.includes(action, start));
     };
     await hostCommand('deny');
     await assert.rejects(ask('tv-enroll', { code }));
@@ -300,23 +261,35 @@ test(
     assert.ok(target.session);
     const send = (action, value) => ask('tv-command', { id: target.id, session: target.session, action, value });
     await assert.rejects(ask('tv-command', { id: target.id, session: 'stale', action: 'toggle' }));
+    // Automatic preparation still needs the full idle period.
+    const installing = tv.getByText('Installing the TV update…');
     await tv.evaluate(() => {
       const clock = Date.now;
       Date.now = () => clock() + 100000;
     });
-    await hostCommand('enroll-updates');
-    await tv.getByText('Installing the TV update…').waitFor();
-    const receipt = resolve(feed, target.id + '.installed');
-    for (let i = 0; !existsSync(receipt) && i < 80; i++) await new Promise((r) => setTimeout(r, 50));
-    assert.equal(readFileSync(receipt, 'utf8'), '9.8.7');
-    const runs = readFileSync(calls, 'utf8')
-      .trim()
-      .split(/\r?\n/)
-      .map((s) => s.trim());
-    assert.match(runs[0], /^connect [0-9.]+:26101$/);
-    assert.equal(runs[1], 'install -s ' + runs[0].slice(8) + ' -n BlackPearl.wgt -- .');
+    await hostCommand('prepare');
+    await installing.waitFor();
+    host.stdin.write('resume\n');
+    await installing.waitFor({ state: 'hidden' });
+    // Reset the idle timer with fresh input. Only the desktop click can
+    // proceed now, without advancing the clock again.
+    await send('key', 'Down');
+    await hostCommand('prepare');
+    await send('key', 'Up');
+    assert.equal(await installing.count(), 0);
+    // The desktop receives a fresh TV state and prompts for Manage TV without
+    // using the old settings. The same TV session remains available for control.
+    await hostCommand('check-without-profile');
+    const prompted = () => logs.some((line) => line.startsWith('update Choose Manage TV'));
+    for (let i = 0; i < 100 && !prompted(); i++) await new Promise((r) => setTimeout(r, 50));
+    assert.ok(prompted());
+    assert.equal((await targets())[0].session, target.session);
+    assert.equal(await installing.count(), 0);
+    await hostCommand('manual-prepare');
+    await installing.waitFor({ timeout: 10000 });
     await assert.rejects(send('play', { id: 'id1' }));
     host.stdin.write('resume\n');
+    await installing.waitFor({ state: 'hidden' });
     await tv.getByText('Update deferred.').waitFor();
     await tv.getByRole('button', { name: 'Search', exact: true }).click();
     const query = tv.getByRole('textbox', { name: 'Search' });
@@ -346,6 +319,9 @@ test(
     await tv.getByText('Tidal light', { exact: true }).first().waitFor();
     await tv.keyboard.press('Enter');
     await tv.locator('.detail .backdrop img').waitFor();
+    await hostCommand('manual-prepare');
+    await send('key', 'Up');
+    assert.equal(await installing.count(), 0);
     await tv.waitForFunction(
       () =>
         getComputedStyle(document.querySelector('.detail [data-focus=play]')).backgroundColor ===
@@ -620,12 +596,14 @@ test(
     await tv.locator('nav').waitFor();
     await send('play', { id: 'id1', positionMs: 0 });
     await tv.waitForFunction(() => document.querySelector('video').currentTime > 0.5);
-    host.stdin.write('prepare\n');
+    await hostCommand('manual-prepare');
     await send('toggle');
-    assert.equal(await tv.getByText('Installing the TV update…').count(), 0);
+    assert.equal(await installing.count(), 0);
     assert.equal(await tv.locator('video').evaluate((v) => v.paused), true);
     await tv.waitForFunction(() => window.screenSaverChanges.at(-1) === 1);
+    await hostCommand('manual-prepare');
     await send('subtitle', 0);
+    assert.equal(await installing.count(), 0);
     const sign = tv.locator('.caption').filter({ hasText: 'Platform four' });
     const dialogue = tv.locator('.caption').filter({ hasText: 'Where are you going?' });
     assert.equal(await sign.textContent(), 'Platform four');

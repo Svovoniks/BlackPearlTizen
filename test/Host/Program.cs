@@ -3,17 +3,10 @@ using BlackPearl.Desktop;
 
 if (args is ["--portable", var metadata, var publicKey, var archive])
 {
-    var portable = TvRelease.Verify(File.ReadAllBytes(metadata), File.ReadAllText(publicKey), "portable", "0.3.198");
-    portable.OpenPackage(File.ReadAllBytes(archive), null);
-    Console.WriteLine(portable.Version);
-    return;
-}
-if (args is ["--verify", var manifest, var key, var package])
-{
     try
     {
-        var release = TvRelease.Verify(File.ReadAllBytes(manifest), File.ReadAllText(key), "private", "0.3.197");
-        release.OpenPackage(File.ReadAllBytes(package), Environment.GetEnvironmentVariable("TV_FEED_KEY"));
+        var release = TvRelease.Verify(File.ReadAllBytes(metadata), File.ReadAllText(publicKey), "0.3.198");
+        release.ValidatePortable(File.ReadAllBytes(archive));
         Console.WriteLine(release.Version);
     }
     catch { Environment.ExitCode = 1; }
@@ -26,8 +19,8 @@ try
     var devices = new Devices();
     using var host = new PhoneRemoteHost(new()
     {
-        TvUpdateDirectory = args[2],
-        AppVersion = "0.3.197",
+        TvUpdateDirectory = root,
+        AppVersion = "0.3.198",
         PcName = "Studio",
         HostKey = PhoneRemoteProtocol.NewHex(32),
         Server = "http://127.0.0.1:1",
@@ -63,25 +56,21 @@ try
     while (await Console.In.ReadLineAsync() is string line)
     {
         if (line == "quit") break;
-        if (line == "enroll-updates")
+        if (line == "check-without-profile")
         {
             var target = host.Connected.Single(c => c.Television);
-            Console.WriteLine("selected route " + System.Net.IPAddress.Parse(target.LocalPeer!).AddressFamily);
-            var setup = new
-            {
-                address = target.LocalPeer,
-                feed = new Uri(Path.Combine(args[2], "manifest.json")).AbsoluteUri,
-                publicKey = File.ReadAllText(Path.Combine(args[2], "release-public.pem")),
-                channel = "private",
-                sdb = args[3],
-                tizen = args[3]
-            };
-            File.WriteAllText(Path.Combine(args[2], target.PhoneId + ".json"), Wire.Serialize(setup));
+            // A retired PowerShell file must have no effect on an ordinary pairing.
+            File.WriteAllText(Path.Combine(root, target.PhoneId + ".json"), "invalid old settings");
             host.CheckTvUpdate(target.PhoneId);
             Console.WriteLine(line);
         }
         else if (line == "deny" || line == "allow") { host.AllowTvControl(devices.Phone.Id, line == "allow"); Console.WriteLine(line); }
-        else if (line == "prepare") { foreach (var tv in host.Connected.Where(c => c.Television)) host.SendMessage(tv, new { type = "tv-prepare", nonce = "test" }); }
+        else if (line is "prepare" or "manual-prepare")
+        {
+            foreach (var tv in host.Connected.Where(c => c.Television))
+                host.SendMessage(tv, new { type = "tv-prepare", nonce = "test", manual = line == "manual-prepare" });
+            Console.WriteLine(line);
+        }
         else if (line == "resume") { foreach (var tv in host.Connected.Where(c => c.Television)) host.SendMessage(tv, new { type = "tv-update-error", message = "Update deferred." }); }
         else if (line == "revoke") { foreach (var tv in host.Phones.Where(p => p.Television)) host.Forget(tv.Id); }
         else Console.WriteLine("invite " + host.EnrollTv(line));
