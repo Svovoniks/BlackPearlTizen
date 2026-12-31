@@ -2,6 +2,9 @@
 // bundled from the current app, while all PC responses stay in memory.
 nav.splice(4, 0, 'My Camera');
 const sample = window.fixture;
+// Series starts on an episode with its own landscape still. Other episodes
+// use the portrait series cover, so both detail layouts are easy to try.
+sample.images['a18-1-3'] ||= sampleArt(18);
 const albums = {
   root: [
     ['roll', 'Camera roll'],
@@ -179,15 +182,17 @@ function catalog(f) {
     ];
   } else if (f.parentId) {
     const t = find(f.parentId);
-    all = f.season
-      ? episodes(t, f.season)
-      : Array.from({ length: t.length }, (_, i) => ({
-          ...t,
-          title: 'Season ' + (i + 1),
-          season: i + 1,
-          level: 'season',
-          id: t.id + '-' + (i + 1) + '-1'
-        }));
+    all =
+      f.season != null
+        ? episodes(t, f.season)
+        : Array.from({ length: t.length }, (_, i) => ({
+            ...t,
+            title: 'Season ' + (i + 1),
+            season: i + 1,
+            watched: episodes(t, i + 1).every((item) => item.watched),
+            level: 'season',
+            id: t.id + '-' + (i + 1) + '-1'
+          }));
   } else if (f.queue)
     all = items(qs.find((q) => q.id === f.queue).ids).map((t, index) => ({ ...resume(t), index }));
   else
@@ -221,8 +226,18 @@ const host = {
     if (k === 'browse') return catalog(f);
     const e = clips.get(f.id) || find(f.id);
     if (k === 'mark-watched') {
-      e.watched = f.watched;
-      if (f.watched) e.positionMs = 0;
+      const title = find(f.id);
+      const files =
+        title.level === 'series'
+          ? Array.from({ length: title.length }, (_, i) => episodes(title, i + 1)).flat()
+          : [e];
+      for (const file of files) {
+        if (f.level === 'season' ? file.season !== f.season : f.level !== 'series' && file.id !== f.id) continue;
+        if (f.watched || file.watched) file.positionMs = 0;
+        file.watched = f.watched;
+      }
+      title.watched = files.every((file) => file.watched);
+      title.positionMs = resume(title).positionMs;
     }
     if (k === 'hide-continue') find(f.id).hidden = true;
     return {};
@@ -439,6 +454,7 @@ function scene() {
     };
   const p = page();
   if (p.detail) {
+    if (sheet === 'watch' || watchGroup()) return { key: 'Watch menu', detail: p.title };
     const under = (document.querySelector('main')?.scrollTop || 0) > innerHeight / 2;
     const k = p.filters.parentId
       ? under
@@ -583,14 +599,22 @@ function go(to, initial = false) {
     push(qs[0].name, { queue: qs[0].id });
     return;
   }
-  if (to === 'Seasons' || to === 'Episodes' || to === 'Series') {
+  if (to === 'Seasons' || to === 'Episodes' || to === 'Series' || to === 'Watch menu') {
     tab = 'Shows';
     p.title = tab;
     p.filters = { category: 2 };
     Object.assign(p, { items: catalog(p.filters).entries, total: 8 });
-    choose(to === 'Episodes' ? { ...resume(one(18)), title: 'Severance' } : one(18));
+    // Start the menu on a watched episode in a partially watched season.
+    if (to === 'Watch menu') choose(episodes(one(18), 1)[0]);
+    else choose(to === 'Episodes' ? { ...resume(one(18)), title: 'Severance' } : one(18));
     if (to === 'Seasons') page().focus = 'season1';
     if (to === 'Episodes') page().focus = 'episode2';
+    if (to === 'Watch menu') {
+      const detail = page();
+      requestAnimationFrame(() => {
+        if (page() === detail && !sheet) document.querySelector('[data-focus="watch"]')?.click();
+      });
+    }
     return;
   }
   const episode = resume(one(18));

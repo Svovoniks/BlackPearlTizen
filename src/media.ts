@@ -74,21 +74,36 @@ export class Media {
     });
   }
   async get(resource: string, signal: AbortSignal) {
-    let out: Uint8Array | undefined,
-      at = 0;
     const deadline = Date.now() + 45000;
-    do {
-      try {
-        const { total, bytes } = await this.read(resource, at, signal);
-        out ??= new Uint8Array(total);
-        if (total !== out.length || at + bytes.length > total) throw Error('Resource changed');
-        out.set(bytes, at);
-        at += bytes.length;
-      } catch (e) {
-        if ((e as Error).message !== 'busy' || Date.now() > deadline || signal.aborted) throw e;
-        await new Promise((done) => setTimeout(done, 180));
+    const read = async (offset: number) => {
+      for (;;) {
+        try {
+          return await this.read(resource, offset, signal);
+        } catch (e) {
+          if ((e as Error).message !== 'busy' || Date.now() > deadline || signal.aborted) throw e;
+          await new Promise((done) => setTimeout(done, 180));
+        }
       }
-    } while (!out || at < out.length);
-    return out.buffer as ArrayBuffer;
+    };
+    const { total, bytes } = await read(0);
+    // Original video blocks already arrive in their own exact-sized array.
+    if (bytes.length === total) return bytes.buffer as ArrayBuffer;
+    const out = new Uint8Array(total);
+    out.set(bytes);
+    let at = bytes.length;
+    while (at < total) {
+      // Queue one more chunk of the same segment while the PC sends this
+      // one. Avoid speculative requests for other segments or thumbnails.
+      const pair = resource.startsWith('stream/') && at + chunk < total;
+      const parts = pair ? await Promise.all([read(at), read(at + chunk)]) : [await read(at)];
+      for (const part of parts) {
+        if (part.total !== total || at + part.bytes.length > total) throw Error('Resource changed');
+        out.set(part.bytes, at);
+        at += part.bytes.length;
+        // A short read leaves a gap before the second offset. Resume there.
+        if (part.bytes.length < chunk) break;
+      }
+    }
+    return out.buffer;
   }
 }

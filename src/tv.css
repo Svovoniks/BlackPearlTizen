@@ -122,11 +122,8 @@ button {
   padding: 0 1.42vw;
   cursor: pointer;
   scroll-margin: 0.9vw 0.95vw;
-  transition:
-    background-color 0.13s,
-    color 0.13s,
-    box-shadow 0.15s,
-    transform 0.15s ease-out;
+  /* Switch focus colors and shadows in one paint, even on key repeat. */
+  transition: transform 100ms ease-out;
 }
 button + button {
   margin-left: 0.68vw;
@@ -193,11 +190,10 @@ nav {
   display: flex;
   flex-direction: column;
   white-space: nowrap;
-  transition:
-    width 205ms var(--ease-out),
-    box-shadow 195ms ease-out;
 }
 nav:focus-within {
+  /* Animate neither width nor the shadow. Resizing every button in the rail
+     on every frame is particularly expensive on older TVs. */
   width: 19vw;
   box-shadow: 3vw 0 6vw #0009;
 }
@@ -535,12 +531,13 @@ nav button:focus {
 .backdrop .art img {
   object-position: 50% 8%;
 }
+.backdrop .art img:not(.ready) {
+  visibility: hidden;
+}
 .cover {
   height: 19.55vw;
   border-radius: 0.77vw;
-  transition:
-    transform 175ms var(--ease-out),
-    box-shadow 160ms ease-out;
+  transition: transform 100ms var(--ease-out);
   background: var(--panel);
 }
 .cover .meter,
@@ -678,7 +675,7 @@ nav button:focus {
 .detail .backdrop img {
   position: absolute;
 }
-.detail .backdrop img:not(.landscape) {
+.detail .backdrop .portrait img {
   width: 26vw;
   height: 39vw;
   right: 7.4vw;
@@ -936,7 +933,7 @@ button.jump svg:last-child {
   height: 100%;
   width: 100%;
   z-index: 1;
-  animation: deal 0.26s ease-out;
+  animation: deal 160ms ease-out;
 }
 @keyframes deal {
   from {
@@ -1141,6 +1138,55 @@ video {
 .confirm p {
   margin: 1.2vw 0 2vw;
 }
+[data-focus='watch'][aria-busy='true'] svg {
+  animation: saving-mark 900ms linear infinite;
+}
+@keyframes saving-mark {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.watch-veil {
+  justify-content: flex-end;
+  padding-right: 4.6vw;
+  background: linear-gradient(90deg, #070a1138 20%, #0a0c1570 60%, #080a1299);
+}
+.watch-menu {
+  width: 38.7vw;
+  border-radius: 1.7vw;
+  background: linear-gradient(145deg, #ffffff0a, #0002), var(--panel);
+  box-shadow:
+    inset 0 0 0 0.1vw #ffffff16,
+    0 1vw 4vw #0008;
+}
+.watch-menu header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.watch-menu h2 {
+  margin: 0;
+  font-size: 2.65vw;
+  line-height: 1.13;
+  letter-spacing: -0.03em;
+  text-wrap: balance;
+}
+.watch-menu > button {
+  justify-content: flex-start;
+  width: 100%;
+  height: 5.1vw;
+  margin: 0.8vw 0 0;
+  font-size: 1.75vw;
+  border-radius: 1vw;
+}
+.watch-menu > button:first-of-type {
+  margin-top: 1.65vw;
+}
+.watch-menu > button svg:first-child {
+  width: 2.2vw;
+  height: 2.2vw;
+  margin-right: 1.15vw;
+}
 .edit-address {
   width: 43vw;
 }
@@ -1287,7 +1333,6 @@ video {
   height: 0.31vw;
   background: #ffffff52;
   border-radius: 1vw;
-  transition: box-shadow 140ms;
 }
 .timeline i {
   position: relative;
@@ -1301,9 +1346,7 @@ video {
   border-radius: 50%;
   width: 0.95vw;
   height: 0.95vw;
-  transition:
-    transform 140ms var(--ease-out),
-    box-shadow 140ms;
+  transition: transform 100ms var(--ease-out);
 }
 .timeline:focus .track {
   box-shadow: 0 0 0 0.08vw #ffffff40;
@@ -1547,16 +1590,7 @@ video {
 .caption.right {
   text-align: right;
 }
-/* Introduce the incoming surface once. Focus, playback and data updates
-   stay live throughout, including while the remote repeats a direction. */
-@keyframes appear {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
+/* Draw library content immediately. Reserve entrance motion for overlays. */
 @keyframes settle {
   from {
     opacity: 0;
@@ -1565,16 +1599,6 @@ video {
   to {
     opacity: 1;
     transform: translateY(0);
-  }
-}
-@keyframes artwork {
-  from {
-    opacity: 0;
-    transform: scale(1.035);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1);
   }
 }
 @keyframes surface {
@@ -1588,20 +1612,6 @@ video {
   }
 }
 
-/* Layer the title over its artwork. Delayed cover downloads get the same
-   entrance even when the rest of the title is already on screen. */
-.story {
-  animation: settle 280ms var(--ease-out);
-}
-.backdrop img.ready {
-  animation: artwork 460ms var(--ease-out);
-}
-.detail .backdrop .portrait:before {
-  animation: appear 380ms ease-out;
-}
-.detail .backdrop .portrait img.ready {
-  animation: surface 350ms var(--ease-out);
-}
 .jump {
   opacity: 0;
   transition: opacity 95ms;
@@ -1609,50 +1619,15 @@ video {
 .title-screen:focus-within .jump,
 .jump:hover {
   opacity: 1;
-  transition-delay: 110ms;
-  transition-duration: 155ms;
-}
-.title-screen:focus-within .jump svg {
-  animation: settle 240ms var(--ease-out) 90ms backwards;
-}
-.library > .heading,
-.library > .grid,
-.chapters > .grid,
-.home section,
-.settings > h1,
-.settings .columns,
-.settings .themes,
-.mystery {
-  animation: appear 200ms ease-out;
-}
-.pick-caption {
-  animation: settle 230ms var(--ease-out);
-}
-.watch-state {
-  transition: color 180ms;
-}
-.watch-state i {
-  transition: background-color 180ms;
 }
 .fan {
-  transition: opacity 150ms;
-}
-nav .brand span,
-nav button span {
-  transition:
-    transform 180ms var(--ease-out),
-    opacity 100ms;
-}
-nav:focus-within .brand span,
-nav:focus-within button span {
-  transition-delay: 30ms;
+  transition: opacity 100ms;
 }
 nav:not(:focus-within) button span,
 nav:not(:focus-within) .brand span {
   opacity: 0;
-  transform: translateX(-0.6vw);
 }
-nav + .library:before {
+nav:focus-within + .library:before {
   content: '';
   position: fixed;
   top: 0;
@@ -1662,32 +1637,16 @@ nav + .library:before {
   z-index: 3;
   pointer-events: none;
   background: linear-gradient(90deg, rgba(var(--night), 0.62), rgba(var(--night), 0.13));
-  opacity: 0;
-  transition: opacity 190ms;
-}
-nav:focus-within + .library:before {
-  opacity: 1;
-}
-@keyframes dim {
-  from {
-    background-color: #04070b88;
-  }
-  to {
-    background-color: #04070bd9;
-  }
-}
-.veil {
-  animation: dim 140ms ease-out;
 }
 .confirm,
 .tray {
-  animation: surface 205ms var(--ease-out);
+  animation: surface 120ms var(--ease-out);
   transform-origin: center bottom;
 }
 .dock,
 .up-next,
 .toast {
-  animation: settle 195ms var(--ease-out);
+  animation: settle 120ms var(--ease-out);
 }
 
 .dock {
@@ -2125,8 +2084,6 @@ video[hidden] + #app .camera-viewer {
 .camera-controls button {
   margin-left: 0.6vw;
   padding: 0.8vw 1vw;
-  /* Switching both colors in one frame keeps rapid key presses legible. */
-  transition: transform 0.15s ease-out;
 }
 .camera-controls [aria-keyshortcuts='ArrowDown'] {
   min-width: 8.7vw;

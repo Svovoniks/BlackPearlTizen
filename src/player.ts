@@ -100,6 +100,7 @@ export function trackName(track: Message) {
 }
 
 export const nextDelaySeconds = 15;
+const prepareNextMs = 7000;
 export const playbackReplaced = 'Playback replaced';
 export class Player {
   stream: Message | null = null;
@@ -136,6 +137,7 @@ export class Player {
     video.onplaying = () => this.changed();
     video.ontimeupdate = () => {
       if (!this.hasFrame) return;
+      if (!video.paused && !video.seeking) this.prepareNext();
       if (Date.now() - this.lastSave >= 10000 && !video.paused) this.progress();
       this.changed();
     };
@@ -153,6 +155,7 @@ export class Player {
         return;
       }
       this.countdown = nextDelaySeconds;
+      this.prepareNext(true);
       this.changed();
       this.nextTimer = window.setInterval(() => {
         if (--this.countdown <= 0) {
@@ -163,14 +166,52 @@ export class Player {
       }, 1000);
     };
   }
-  prepare(item?: Message) {
+  prepare(item?: Message, delay?: number) {
     const camera = item?.level === 'video';
-    if (!this.link.streamV1 || (this.warm?.id === item?.id && !(camera && this.warm?.expiresSoon))) return;
+    if (!this.link.streamV1 || (this.warm?.id === item?.id && !(camera && this.warm?.expiresWithin(5000)))) return;
     this.warm?.close();
     this.warm =
       item && (camera || (item.playable && !this.active))
-        ? new Preparation(this.link, this.video, item.id, camera)
+        ? new Preparation(this.link, this.video, item.id, { dataOnly: camera, delay })
         : undefined;
+  }
+  private prepareNext(ended = false) {
+    if (!this.link.streamV1 || this.cameraEnded || !this.stream) return;
+    const next = this.next;
+    // Leave room in the 25s lease for the full Up next countdown. A pause
+    // near the credits can use up that margin, so check once more at end.
+    if (
+      !next ||
+      this.loop === 2 ||
+      (!this.autoplay && !this.loop) ||
+      (!ended && this.stream.durationMs - this.position > prepareNextMs)
+    ) {
+      this.prepare();
+      return;
+    }
+    if (
+      this.warm &&
+      this.warm.id === next.id &&
+      !(ended && this.warm.expiresWithin((nextDelaySeconds + 1) * 1000))
+    )
+      return;
+    // Keep the media channel available to the current video until it has
+    // at least two seconds in hand, or the last frames have arrived.
+    if (!ended) {
+      const { buffered, currentTime } = this.video;
+      const until = Math.min(currentTime + 2, this.stream.durationMs / 1000 - 0.1);
+      let ready = false;
+      for (let i = 0; i < buffered.length; i++)
+        if (buffered.start(i) <= currentTime && buffered.end(i) >= until) ready = true;
+      if (!ready) return;
+    }
+    this.warm?.close();
+    this.warm = new Preparation(this.link, this.video, next.id, {
+      dataOnly: true,
+      from: 0,
+      delay: 0,
+      fields: { quality: this.quality, ...this.audioHint, ...this.subtitleHint }
+    });
   }
   get active() {
     return !!this.stream || this.loading;
@@ -362,7 +403,7 @@ export class Player {
               });
           };
           this.video.onerror = failed;
-          void direct.play(paused).catch(failed);
+          void direct.play(paused, failed).catch(failed);
           return;
         }
         const hls = (this.hls = new Hls({
@@ -438,24 +479,21 @@ export class Player {
     if (!this.stream || !Number.isFinite(ms) || this.loading) return;
     this.cancelNext();
     const target = Math.max(0, Math.min(this.stream.durationMs - 100, ms)) / 1000;
-    if (this.direct) {
-      const ranges = this.video.buffered;
-      let buffered = false;
-      for (let i = 0; i < ranges.length; i++) {
-        if (ranges.start(i) <= target && target < ranges.end(i)) buffered = true;
-      }
-      if (!buffered || this.direct.droppedTrack) {
-        const s = this.stream;
-        await this.open(
-          s,
-          target * 1000,
-          { audio: s.audioTrack, subtitle: s.subtitleTrack ?? -1 },
-          true,
-          this.paused && !this.video.ended
-        );
-        return;
-      }
+    if (this.direct?.droppedTrack) {
+      // A track that ended early may have been removed from MediaSource.
+      // Reopening restores both tracks in this exceptional case.
+      const s = this.stream;
+      await this.open(
+        s,
+        target * 1000,
+        { audio: s.audioTrack, subtitle: s.subtitleTrack ?? -1 },
+        true,
+        this.paused && !this.video.ended
+      );
+      return;
     }
+    if (!this.cameraEnded && this.stream.durationMs - target * 1000 > prepareNextMs) this.prepare();
+    this.direct?.seek(target);
     this.video.currentTime = target;
     this.changed();
   }

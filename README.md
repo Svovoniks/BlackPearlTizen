@@ -63,16 +63,18 @@ Allow the PC app through Windows Firewall on the private network. Open **Setting
 3. Tap the arrows to move, **OK** to select and **Back** to go back. Move left from the first tile of a row to open the sidebar. Press **Right** to enter a category or return to your place in the current one. More titles load as you scroll.
 4. The PC saves viewing progress. To allow manual watched marks and edits to Continue watching, enable the separate permission under the paired TV. Remove the TV from the PC's list to revoke its access.
 
-On Home, Up and Down move one row at a time. Moving back to Continue watching reveals the full banner. Choose **Mystery pick** in the sidebar to redraw with watch history, type and length filters. Long night includes films over two hours and shows with at least six episodes when the PC supplies that information.
+On Home, Up and Down move one row at a time. Moving back to Continue watching reveals the full banner. Choose **Mystery pick** in the sidebar to redraw with watch history, type and length filters. Your last completed draw and filters stay in memory when switching sections during the same session. Long night includes films over two hours and shows with at least six episodes when the PC supplies that information.
 
 On a film or show, press **Down** from the title controls to reach more films or the season selector. Press **Up** from the first row of films or the season selector to return. Episodes show their watch status separately from the selected title.
+
+Films and episodes show **Mark watched** when unwatched or in progress and **Mark unwatched** when watched. Films change immediately. For a show, the selected episode sets the action for all three choices. Choose **This episode**, the season or **Entire show**. Season and show changes ask for confirmation. Use **OK** to select and **Back** to cancel. With only arrows, hold **Right** to select and use **Cancel** or the close button to leave.
 
 **Search** updates while you type. Press **Down** to browse results and **Up** from the first row to edit your search.
 
 Under **Settings → Controls**, press **OK** to enable either shortcut. Both start off. If your remote only has arrows, you can use **OK** on the [phone remote](#use-the-phone-as-a-remote). The TV remembers your choices and the colors you choose under **Settings → Themes**.
 
 - **Back and Select** lets you hold **Left** to go back or **Right** to select. Release when prompted.
-- **Jump to top** lets you hold **Up** until the confirmation bar fills. Release early to move up one row instead.
+- **Jump to top** lets you hold **Up** until the confirmation bar fills. The prompt appears after half a second when scrolled down. Release before 750 ms to move up one row.
 
 In **Settings → Change address**, choose **Back to Settings** to discard your edits and stay connected. **Reconnect** tries the new address. The TV keeps the previous address until the new connection succeeds.
 
@@ -140,7 +142,11 @@ To configure the publisher secret from a trusted checkout, sign in with the GitH
 
 ## How it works and how to check it
 
-The packaged UI uses TypeScript, Preact and Vite, targeting Chromium 76. The PC signs LAN signaling and uses the existing WebRTC control and media channels. With a PC advertising `tv-stream-v1`, opening a playable title prepares its first video data for up to 25 seconds. Leaving the details screen cancels preparation. Playback and watch history wait for Play.
+The packaged UI uses TypeScript, Preact and Vite, targeting Chromium 76. The PC signs LAN signaling and uses the existing WebRTC control and media channels. With a PC advertising `tv-stream-v1`, the TV prepares one selection for up to 25 seconds. Opening playable details starts immediately. On Home and Mystery pick, Play or Resume must stay focused for 350 ms. Moving away cancels the preparation. Playback and watch history wait for Play.
+
+During the last seven seconds of playback, the TV can prepare the opening of the next autoplay or queue item once the current video has enough buffered data. It leaves the decoder on the current video. The PC confirms the selection and tracks before the TV uses the prepared data. The 15-second Up next countdown is unchanged.
+
+When you seek beyond the direct playback buffer, the TV uses the open file index to find a keyframe and refill the existing player. A dropped audio or video track can still require reopening the stream. Decoding failures can still switch to PC conversion.
 
 The TV checks Media Source Extensions support and uses [Mediabunny](https://github.com/Vanilagy/mediabunny) to repackage compatible MP4 or MKV tracks into fragmented MP4. The HTML video element still uses the TV's decoders. The PC uses FFprobe for track information. Supported SDR H.264 and HEVC video can keep the original compressed picture. Incompatible audio is converted to stereo AAC on the PC. Older hosts, unsupported video, burn-in subtitles, HDR tone mapping, lower quality requests and a failed direct decode use the existing FFmpeg and hls.js path up to 1080p. Hardware codec support varies by model.
 

@@ -39,7 +39,13 @@ try
         Items = () => items,
         WasWatched = id => db.Setting("watched:" + id) == "true",
         SetWatched = (item, v) => db.Setting("watched:" + item.Id, v ? "true" : "false"),
-        MarkWatched = (item, _, _, v) => db.Setting("watched:" + item.Id, v ? "true" : "false"),
+        MarkWatched = (item, level, season, v) =>
+        {
+            var targets = level is "series" or "season"
+                ? items.Where(e => item.Series != null && e.Series == item.Series && (level == "series" || (e.Season ?? -1) == season))
+                : [item];
+            foreach (var target in targets) db.Setting("watched:" + target.Id, v ? "true" : "false");
+        },
         Play = (_, _) => throw new Exception("TV started PC playback"),
         ProgressSaved = (item, p, final) => Console.WriteLine($"progress {p.ResumeMs} {final}"),
     };

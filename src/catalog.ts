@@ -56,7 +56,6 @@ export type Deck = {
   kind: number;
   length: number;
   pick?: Message;
-  waiting?: boolean;
   message?: string;
 };
 export const deck = (): Deck => ({ pool: 0, kind: 0, length: 0 });

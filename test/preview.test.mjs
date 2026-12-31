@@ -821,3 +821,427 @@ test('failed camera thumbnails retry when entering view without repeated offscre
   await f.waitForFunction(() => document.querySelector('[data-slot="0"] img')?.naturalWidth);
   assert.deepEqual(await f.evaluate(() => window.attempts), { 0: 2, 33: 2 });
 });
+
+test('Up taps stay quiet and the optional hold jumps once, even on a repeating remote', async (t) => {
+  const b = await chromium.launch(process.env.CHROME_CHANNEL ? { channel: process.env.CHROME_CHANNEL } : {});
+  t.after(() => b.close());
+  const p = await b.newPage({ viewport: { width: 1550, height: 960 } });
+  p.setDefaultTimeout(5500);
+  const start = Date.now();
+  await p.clock.install({ time: start });
+  await p.goto(pathToFileURL(resolve(process.env.TV_PREVIEW || 'artifacts/BlackPearl-TV-Test.html')).href);
+  const f = p.frames()[1];
+  await f.locator('main, .camera-viewer').first().waitFor();
+  await p.locator('#jump').selectOption({ label: 'Controls' });
+  const shortcut = f.locator('[data-focus="hold-top"]');
+  assert.equal(await shortcut.getAttribute('aria-checked'), 'false');
+  await shortcut.click();
+  await p.locator('#offer').click();
+  const last = f.locator('.home section:last-of-type .card:focus');
+  await last.waitFor();
+  await p.clock.pauseAt(start + 30000);
+  const hint = f.locator('.hold-help');
+  await p.keyboard.down('ArrowUp');
+  await p.clock.runFor(400);
+  assert.equal(await hint.count(), 0);
+  assert.equal(await last.count(), 1);
+  await p.keyboard.up('ArrowUp');
+  assert.equal(await f.locator('.home section:nth-last-of-type(2) .card:focus').count(), 1);
+  await p.keyboard.press('ArrowDown');
+  assert.equal(await last.count(), 1);
+
+  // Another direction cancels a pending jump. Releasing Up cannot also move one row.
+  await p.keyboard.down('ArrowUp');
+  await p.clock.runFor(550);
+  assert.equal(await hint.textContent(), 'Hold to jump to top');
+  await p.keyboard.press('ArrowDown');
+  await p.keyboard.up('ArrowUp');
+  await p.clock.runFor(300);
+  assert.equal(await last.count(), 1);
+  assert.equal(await hint.count(), 0);
+
+  await p.keyboard.down('ArrowUp');
+  await p.clock.runFor(550);
+  await p.keyboard.down('ArrowUp');
+  await p.clock.runFor(220);
+  assert.equal(await f.locator('.hero button:focus').count(), 1);
+  assert.equal(await hint.count(), 0);
+  await p.keyboard.up('ArrowUp');
+  await p.clock.runFor(300);
+  assert.equal(await f.locator('main').evaluate((main) => main.scrollTop), 0);
+  await p.keyboard.down('ArrowUp');
+  await p.clock.runFor(550);
+  assert.equal(await hint.count(), 0, 'No prompt when the library is already at the top');
+  await p.keyboard.up('ArrowUp');
+});
+
+test('Mystery pick restores the filters, result and focus across sections and ignores late draws', async (t) => {
+  const b = await chromium.launch(process.env.CHROME_CHANNEL ? { channel: process.env.CHROME_CHANNEL } : {});
+  t.after(() => b.close());
+  const p = await b.newPage({ viewport: { width: 1550, height: 960 } });
+  p.setDefaultTimeout(4000);
+  await p.goto(pathToFileURL(resolve(process.env.TV_PREVIEW || 'artifacts/BlackPearl-TV-Test.html')).href);
+  const f = p.frames()[1];
+  await f.locator('main, .camera-viewer').first().waitFor();
+  await p.locator('#jump').selectOption({ label: 'Mystery pick' });
+  const control = (id) => f.locator('[data-focus="' + id + '"]');
+  const press = (key) => p.keyboard.press('Arrow' + key);
+  const result = () => f.locator('.mystery:not(.drawing) .mystery-copy').innerText();
+  await control('pool').click();
+  await control('kind').click();
+  const film = await result();
+  assert.match(film, /Unwatched/);
+  assert.match(film, /Films/);
+  assert.doesNotMatch(film, /Nothing matches/);
+  // Leave and return using just the arrows. The selected filters and the
+  // specific draw should survive even if Home suggests a different film.
+  await press('Left');
+  await press('Left');
+  await press('Up');
+  await press('Right');
+  await f.locator('.queue:focus').waitFor();
+  await press('Left');
+  await press('Down');
+  await press('Right');
+  await f.locator('[data-focus="pool"]:focus').waitFor();
+  assert.equal(await result(), film);
+
+  await f.evaluate(() => {
+    const host = window.TvReview.host;
+    const ask = host.ask.bind(host);
+    host.ask = async (type, args) => {
+      if (type === 'browse' && args.unwatched && !window.releaseDraw)
+        await new Promise((done) => (window.releaseDraw = done));
+      return ask(type, args);
+    };
+  });
+  await control('kind').click();
+  await f.locator('.mystery.drawing').waitFor();
+  await control('nav-Home').click();
+  await f.locator('main.home').waitFor();
+  await control('nav-Mystery pick').click();
+  await f.evaluate(() => window.releaseDraw());
+  assert.equal(await result(), film);
+  // Marking the result can remove it from Unwatched, but leaves the filters alone.
+  await control('pickDetails').click();
+  await control('watch').click();
+  await control('return').click();
+  assert.match(await result(), /Unwatched[\s\S]*Films[\s\S]*Watch status changed/);
+  // No sample film is 30 minutes or shorter.
+  await control('length').click();
+  const empty = await result();
+  assert.match(empty, /Nothing matches/);
+  await control('nav-Films').click();
+  await control('nav-Mystery pick').click();
+  assert.equal(await result(), empty);
+
+  await p.locator('#jump').selectOption({ label: 'Change address' });
+  await control('pc-draft').fill('192.168.1.77:47830');
+  await f.locator('form button[type=submit]').click();
+  await f.locator('main.home').waitFor();
+  await control('nav-Mystery pick').click();
+  assert.match(await result(), /Any type/);
+  assert.doesNotMatch(await result(), /Nothing matches/);
+});
+
+test('detail artwork waits for the episode and orientation, falls back and drops stale reads', async (t) => {
+  const b = await chromium.launch(process.env.CHROME_CHANNEL ? { channel: process.env.CHROME_CHANNEL } : {});
+  t.after(() => b.close());
+  const p = await b.newPage({ viewport: { width: 1550, height: 960 } });
+  p.setDefaultTimeout(4500);
+  await p.goto(pathToFileURL(resolve(process.env.TV_PREVIEW || 'artifacts/BlackPearl-TV-Test.html')).href);
+  const f = p.frames()[1];
+  await f.locator('main, .camera-viewer').first().waitFor();
+  const visit = (label) => p.locator('#jump').selectOption({ label });
+  await visit('Films');
+  await f.locator('.grid .card').first().waitFor();
+  await f.evaluate(() => {
+    const host = window.TvReview.host;
+    const ask = host.ask.bind(host),
+      get = host.media.get.bind(host.media);
+    window.reads = [];
+    window.untilReady = [];
+    document.addEventListener(
+      'load',
+      (ev) => {
+        if (ev.target.matches?.('.detail .backdrop img'))
+          window.untilReady.push(getComputedStyle(ev.target).visibility);
+      },
+      true
+    );
+    host.ask = async (type, args) => {
+      if (type === 'browse' && args.season && !window.releaseSeason)
+        await new Promise((done) => (window.releaseSeason = done));
+      return ask(type, args);
+    };
+    host.media.get = async (key, signal) => {
+      if (!key.endsWith('/1120')) return get(key, signal);
+      window.reads.push(key);
+      if (window.corrupt) {
+        window.corrupt = false;
+        return new ArrayBuffer(3);
+      }
+      if (window.delay) {
+        window.delay = false;
+        window.stale = signal;
+        await new Promise((done) => (window.releaseImage = done));
+      }
+      return get(key, signal);
+    };
+  });
+  await visit('Series');
+  await f.waitForFunction(() => !!window.releaseSeason);
+  await f.locator('.detail .hero h1').waitFor();
+  assert.equal(await f.locator('.detail .backdrop img, .detail .backdrop b').count(), 0);
+  await f.evaluate(() => window.releaseSeason());
+  const portrait = f.locator('.detail .backdrop .portrait img.ready');
+  await f.locator('.detail .backdrop img.ready.landscape').waitFor();
+  assert.deepEqual(await f.evaluate(() => window.reads), ['art/a18-1-3/1120']);
+  assert.deepEqual(await f.evaluate(() => window.untilReady), ['hidden']);
+  await f.locator('[data-focus="episode0"]').click();
+  await portrait.waitFor();
+  await f.evaluate(() => (window.corrupt = true));
+  await f.locator('[data-focus="episode2"]').click();
+  await f.waitForFunction(() => window.reads.length === 4);
+  await portrait.waitFor();
+  assert.deepEqual(await f.evaluate(() => window.reads.slice(-2)), ['art/a18-1-3/1120', 'art/a18/1120']);
+  await f.evaluate(() => (window.delay = true));
+  await f.locator('[data-focus="episode0"]').click();
+  await f.waitForFunction(() => !!window.releaseImage);
+  await visit('Details');
+  await portrait.waitFor();
+  const url = await portrait.getAttribute('src');
+  assert.ok(await f.evaluate(() => window.stale.aborted));
+  await f.evaluate(() => window.releaseImage());
+  assert.equal(await portrait.getAttribute('src'), url);
+});
+
+test('Home and Mystery prepare only the focused Play action and cancel on departure', async (t) => {
+  const b = await chromium.launch(process.env.CHROME_CHANNEL ? { channel: process.env.CHROME_CHANNEL } : {});
+  t.after(() => b.close());
+  const p = await b.newPage();
+  p.setDefaultTimeout(4500);
+  await p.goto(pathToFileURL(resolve(process.env.TV_PREVIEW || 'artifacts/BlackPearl-TV-Test.html')).href);
+  const f = p.frames()[1];
+  await f.locator('main, .camera-viewer').first().waitFor();
+  await p.locator('#jump').selectOption({ label: 'Films' });
+  await f.locator('.grid .card:focus').waitFor();
+  await f.evaluate(() => {
+    const host = window.TvReview.host;
+    const ask = host.ask.bind(host),
+      get = host.media.get.bind(host.media);
+    host.streamV1 = true;
+    window.events = [];
+    host.send = (m) => {
+      if (m.type === 'discard-stream') window.events.push(m.type);
+    };
+    host.ask = async (type, args) => {
+      if (type !== 'prepare-stream') return ask(type, args);
+      window.events.push(type);
+      return { kind: 'hls', streamId: args.id, durationMs: 60000, positionMs: 12000, segmentMs: 4000 };
+    };
+    host.media.get = async (key, signal) => {
+      if (!key.startsWith('stream/')) return get(key, signal);
+      window.events.push(key);
+      return new ArrayBuffer(1);
+    };
+  });
+  await p.locator('#jump').selectOption({ label: 'Home' });
+  await f.locator('.hero .primary:focus').waitFor();
+  await p.keyboard.press('ArrowDown');
+  await p.waitForTimeout(400);
+  assert.deepEqual(await f.evaluate(() => window.events), []);
+  await p.keyboard.press('ArrowUp');
+  await f.waitForFunction(() => window.events.length === 2);
+  await p.keyboard.press('ArrowRight');
+  assert.deepEqual(await f.evaluate(() => window.events), [
+    'prepare-stream',
+    'stream/a18-1-3/3',
+    'discard-stream'
+  ]);
+  await f.locator('[data-focus="nav-Mystery pick"]').click();
+  await f.locator('[data-focus="draw"]:focus').waitFor();
+  await p.keyboard.press('ArrowRight');
+  await f.waitForFunction(() => window.events.length === 5);
+  await p.keyboard.press('ArrowLeft');
+  assert.deepEqual(await f.evaluate(() => window.events.slice(3)), [
+    'prepare-stream',
+    'stream/a10/3',
+    'discard-stream'
+  ]);
+});
+
+test('watched menu uses normal focus, safe confirmations and one PC request per scope', async (t) => {
+  const b = await chromium.launch(process.env.CHROME_CHANNEL ? { channel: process.env.CHROME_CHANNEL } : {});
+  t.after(() => b.close());
+  const p = await b.newPage({ viewport: { width: 1550, height: 960 } });
+  p.setDefaultTimeout(4500);
+  await p.goto(pathToFileURL(resolve(process.env.TV_PREVIEW || 'artifacts/BlackPearl-TV-Test.html')).href);
+  const f = p.frames()[1];
+  await f.locator('main, .camera-viewer').first().waitFor();
+  const visit = (label) => p.locator('#jump').selectOption({ label });
+  const control = (id) => f.locator('[data-focus="' + id + '"]');
+  const focused = (id) => f.locator('[data-focus="' + id + '"]:focus').waitFor();
+  const arrow = (dir, delay = 40) => p.keyboard.press('Arrow' + dir, { delay });
+  const select = () => arrow('Right', 830);
+  const remote = (key) => p.locator('[data-key="' + key + '"]').click();
+  const marks = () => f.evaluate(() => window.marks);
+  const current = f.locator('.episodes .current .watch-state');
+  const menu = async (target) => {
+    await focused('watch-episode');
+    assert.equal(await control('watch').innerText(), 'Mark ' + target);
+    assert.equal(await f.locator('#watch-title').innerText(), 'Mark as ' + target);
+    assert.deepEqual(await f.locator('.watch-menu > button').allInnerTexts(), [
+      'This episode',
+      'Season 1',
+      'Entire show'
+    ]);
+  };
+  await visit('Series');
+  await focused('play');
+  await f.evaluate(() => {
+    const host = window.TvReview.host;
+    const ask = host.ask.bind(host);
+    window.marks = [];
+    host.ask = async (type, args) => {
+      if (type === 'mark-watched') {
+        window.marks.push(args);
+        if (window.refuse) throw Error('Permission denied');
+        if (window.delayMark) await new Promise((resolve) => (window.save = resolve));
+      }
+      return ask(type, args);
+    };
+  });
+  // Use just four arrows with the global shortcuts off. A tap never selects or dismisses.
+  await arrow('Right');
+  await arrow('Right');
+  await focused('watch');
+  await select();
+  await menu('watched');
+  assert.equal(await f.locator('.watch-menu footer, .watch-menu p, .watch-menu small').count(), 0);
+  await arrow('Left');
+  await arrow('Right');
+  await focused('watch-episode');
+  await arrow('Down');
+  await select();
+  await focused('watch-cancel');
+  await select();
+  await focused('watch-season');
+  await arrow('Up');
+  await arrow('Up');
+  await focused('watch-close');
+  await select();
+  await focused('watch');
+  assert.deepEqual(await marks(), []);
+  await select();
+  await arrow('Down');
+  await select();
+  await arrow('Down');
+  await focused('watch-confirm');
+  await f.evaluate(() => (window.delayMark = true));
+  await p.keyboard.down('ArrowRight');
+  await p.waitForTimeout(820);
+  await p.keyboard.down('ArrowRight');
+  await p.keyboard.up('ArrowRight');
+  await focused('watch');
+  assert.equal(await current.innerText(), 'In progress');
+  assert.equal(await control('watch').innerText(), 'Mark watched');
+  assert.equal(await control('watch').getAttribute('aria-busy'), 'true');
+  await remote('OK');
+  assert.deepEqual(await marks(), [{ id: 'a18-1-3', level: 'season', season: 1, watched: true }]);
+  await f.evaluate(() => {
+    window.delayMark = false;
+    window.save();
+  });
+  await current.filter({ hasText: /^Watched$/ }).waitFor();
+  assert.ok((await f.locator('.episodes .watch-state').allInnerTexts()).every((s) => s === 'Watched'));
+  assert.match(await f.locator('.story .facts').innerText(), /In Perpetuity/);
+  // With only one season watched, the selected episode still determines the whole-show action.
+  for (const watched of [false, true]) {
+    const target = watched ? 'watched' : 'unwatched';
+    await focused('watch');
+    await select();
+    await menu(target);
+    await arrow('Down');
+    await arrow('Down');
+    await select();
+    await focused('watch-cancel');
+    assert.equal(await f.locator('#watch-title').innerText(), 'Mark the entire show as ' + target + '?');
+    assert.equal(await control('watch-confirm').innerText(), 'Mark ' + target);
+    await arrow('Down');
+    await select();
+    await focused('watch');
+    assert.deepEqual((await marks()).at(-1), { id: 'a18-1-3', level: 'series', watched });
+    assert.equal(await f.locator('.toast').innerText(), 'Entire show marked as ' + target + '.');
+    assert.equal(await current.innerText(), watched ? 'Watched' : 'Unwatched');
+  }
+  await control('season2').click();
+  await focused('episode0');
+  assert.ok((await f.locator('.episodes .watch-state').allInnerTexts()).every((s) => s === 'Watched'));
+
+  // Back unwinds one step. A failed edit leaves the episode watched and can be retried.
+  await visit('Watch menu');
+  await menu('unwatched');
+  await control('watch-series').click();
+  await remote('Back');
+  await focused('watch-series');
+  await remote('Back');
+  await focused('watch');
+  await remote('OK');
+  await f.evaluate(() => (window.refuse = true));
+  await control('watch-episode').click();
+  await f.getByText('Permission denied').waitFor();
+  await focused('watch');
+  assert.equal(await current.innerText(), 'Watched');
+  await f.evaluate(() => (window.refuse = false));
+  await control('watch').click();
+  await control('watch-episode').click();
+  assert.equal(await current.innerText(), 'Unwatched');
+  assert.equal((await marks()).length, 5);
+  await visit('Controls');
+  assert.equal(await control('hold-actions').getAttribute('aria-checked'), 'false');
+  await control('hold-actions').click();
+  await visit('Watch menu');
+  await menu('watched');
+  await arrow('Down');
+  await select();
+  await arrow('Left', 830);
+  await focused('watch-season');
+  await arrow('Left', 830);
+  await focused('watch');
+  assert.equal((await marks()).length, 5);
+});
+
+test('clearing a partially watched season preserves unfinished episodes and the selected episode', async (t) => {
+  const b = await chromium.launch(process.env.CHROME_CHANNEL ? { channel: process.env.CHROME_CHANNEL } : {});
+  t.after(() => b.close());
+  const p = await b.newPage({ viewport: { width: 1550, height: 960 } });
+  p.setDefaultTimeout(4500);
+  await p.goto(pathToFileURL(resolve(process.env.TV_PREVIEW || 'artifacts/BlackPearl-TV-Test.html')).href);
+  const f = p.frames()[1];
+  await f.locator('main, .camera-viewer').first().waitFor();
+  await p.locator('#jump').selectOption({ label: 'Watch menu' });
+  const states = async () => (await f.locator('.episodes .watch-state').allInnerTexts()).slice(0, 4);
+  const hold = () => p.keyboard.press('ArrowRight', { delay: 830 });
+  await f.locator('[data-focus=watch-episode]:focus').waitFor();
+  assert.deepEqual(await states(), ['Watched', 'Watched', 'In progress', 'Unwatched']);
+  await p.keyboard.press('ArrowDown');
+  await hold();
+  await f.locator('[data-focus=watch-cancel]:focus').waitFor();
+  assert.equal(await f.locator('#watch-title').innerText(), 'Mark Season 1 as unwatched?');
+  await p.keyboard.press('ArrowDown');
+  await hold();
+  await f.locator('[data-focus=watch]:focus').waitFor();
+  assert.deepEqual(await states(), ['Unwatched', 'Unwatched', 'In progress', 'Unwatched']);
+  assert.equal(await f.locator('.episodes .current').getAttribute('data-slot'), '0');
+  assert.equal(await f.locator('.toast').innerText(), 'Season 1 marked as unwatched.');
+  await hold();
+  assert.equal(await f.locator('#watch-title').innerText(), 'Mark as watched');
+  await hold();
+  await f.locator('[data-focus=watch]:focus').waitFor();
+  assert.deepEqual(await states(), ['Watched', 'Unwatched', 'In progress', 'Unwatched']);
+  await hold();
+  await hold();
+  await f.locator('[data-focus=watch]:focus').waitFor();
+  assert.deepEqual(await states(), ['Unwatched', 'Unwatched', 'In progress', 'Unwatched']);
+});

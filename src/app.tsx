@@ -92,6 +92,7 @@ type Page = Shelf & {
   scroll?: number;
   key: number;
   deck: Deck;
+  drawing?: Deck;
 };
 const home = (): Page => ({
   ...shelf({ home: true, seed: Math.floor(Math.random() * 100000) }),
@@ -100,6 +101,9 @@ const home = (): Page => ({
   key: ++view
 });
 let pages: Page[] = [home()];
+// Keep this one small Home shelf for the session. Its selection and focus
+// survive replacing the navigation stack, but never a PC change or reset.
+let mystery: Page | undefined;
 const page = () => pages[pages.length - 1];
 const nav = ['Home', 'Films', 'Shows', 'Anime', 'Queues', 'Mystery pick', 'Search', 'Settings'];
 const onRail = () => !!document.activeElement?.closest('nav');
@@ -140,7 +144,7 @@ function preferences() {
   draw();
 }
 const err = (e: unknown) => (e as Error).message || 'Try again.';
-function toast(text: string) {
+function toast(text: string, focusId?: string) {
   // A superseded command still gets an error reply on the phone. Stopping
   // or changing videos intentionally needs no warning over the new view.
   if (text === playbackReplaced) return;
@@ -150,16 +154,29 @@ function toast(text: string) {
     notice = '';
     draw();
   }, 5500);
-  draw();
+  draw(focusId);
 }
 function run(task: Promise<unknown>) {
   void task.catch((e) => toast(err(e)));
 }
+function prepareSelection() {
+  // The player owns the single preparation slot during playback and slideshows.
+  if (viewer || !player || player.active || !link?.streamV1) return;
+  const p = page();
+  const focused = document.activeElement;
+  if (phase !== 'online' || (sheet && sheet !== 'watch' && !watchGroup()) || onRail()) player.prepare();
+  // Keep a warm episode through cancellation. A saved mark can change where playback starts.
+  else if (p.detail) player.prepare(pendingMarks.has(p.filters.parentId || p.hero?.id) ? undefined : p.hero, 0);
+  else if (focused?.matches('.home .hero .primary')) player.prepare(homeRows(p).hero, 350);
+  else if (focused?.matches('[data-focus="pickPlay"]')) player.prepare(p.deck.pick, 350);
+  else player.prepare();
+}
+document.addEventListener('focusin', prepareSelection);
 function draw(id?: string) {
-  if (!viewer) player?.prepare(phase === 'online' && !player.active && page().detail ? page().hero : undefined);
   video.hidden = !player?.stream;
   render(<App />, root);
   if (!viewer && (id || (!busy && document.activeElement === document.body))) focus(id);
+  prepareSelection();
 }
 function reset() {
   closeViewer(false);
@@ -179,6 +196,7 @@ function reset() {
   qr = '';
   code = '';
   status = '';
+  mystery = undefined;
   pages = [home()];
   tab = 'Home';
 }
@@ -289,8 +307,7 @@ function changed() {
   if (viewer) return draw();
   const active = !!player?.active;
   if (!active) priorControl = restoreControl = undefined;
-  // Seeking outside the buffered range creates a new stream and briefly
-  // replaces the entire dock. Restore the remote's position when it returns.
+  // Track changes and decoder fallback can briefly replace the entire dock.
   if (player?.loading && document.activeElement?.closest('.dock'))
     restoreControl = (document.activeElement as HTMLElement).dataset.focus;
   if (active !== wasActive) {
@@ -418,7 +435,7 @@ function navigate(title: string, query = '') {
   sheet = '';
   tab = title;
   clearCameraSelection();
-  const p = home();
+  const p = title === 'Mystery pick' ? (mystery ??= home()) : home();
   p.title = title;
   if (title !== 'Home' && title !== 'Mystery pick')
     p.filters = title === 'Search' ? { query } : { category: nav.indexOf(title) };
@@ -541,6 +558,7 @@ function searchAsYouType(value: string) {
 async function load(liveSearch = false) {
   preparing = false;
   cameraMenu = -1;
+  if (mystery) mystery.drawing = undefined;
   const id = ++loadId,
     p = page(),
     owner = link!;
@@ -553,8 +571,6 @@ async function load(liveSearch = false) {
   if (!liveSearch && onRail()) (document.activeElement as HTMLElement).blur();
   busy = true;
   const targetCount = p.items.length;
-  const previous = p.deck;
-  p.deck = { ...previous, waiting: false };
   // A separate buffer keeps late appends from a prior visit out of this view.
   const fresh: Page = { ...p, ...shelf({ ...p.filters }), fetching: false };
   draw();
@@ -595,12 +611,15 @@ async function load(liveSearch = false) {
         await append(owner, fresh);
         if (id !== loadId) return;
       } while (more(fresh) && (fresh.filters.home || fresh.items.length < targetCount));
-      if (p.filters.home) {
-        fresh.deck.pick =
-          fresh.items.find((x) => x.id === previous.pick?.id && fits(x, fresh.deck)) ||
-          previous.pick ||
-          fresh.items.find((x) => x.homeSection === 'mystery') ||
-          fresh.items[0];
+      if (p === mystery) {
+        // A completed empty result belongs to its filters too. Only seed
+        // the first visit, never substitute an unrelated Home suggestion.
+        const prior = p.deck.pick;
+        if (prior)
+          p.deck.pick =
+            fresh.items.find((x) => x.id === prior.id && x.level === prior.level && fits(x, p.deck)) || prior;
+        else if (!p.deck.message)
+          p.deck.pick = fresh.items.find((x) => x.homeSection === 'mystery') || fresh.items[0];
       }
     }
     if (id !== loadId) return;
@@ -636,11 +655,11 @@ async function extend(p: Page) {
 }
 async function reshuffle(field?: 'pool' | 'kind' | 'length') {
   const p = page(),
-    d = { ...p.deck, waiting: true, message: '' };
+    d = { ...(p.drawing || p.deck), message: '' };
   if (field) d[field] = (d[field] + 1) % { pool: poolNames, kind: types, length: lengths }[field].length;
-  p.deck = d;
+  p.drawing = d;
   const id = loadId;
-  const current = () => p === page() && p.deck === d && id === loadId;
+  const current = () => p === page() && p.drawing === d && id === loadId;
   draw();
   try {
     const pick = await drawPick(link!, d, p.items, current);
@@ -648,56 +667,108 @@ async function reshuffle(field?: 'pool' | 'kind' | 'length') {
     if (!pick) d.message = 'Try a different type or length.';
     else if (pick.id === d.pick?.id) d.message = 'Only one match for these filters.';
     d.pick = pick;
+    p.deck = d;
   } catch (e) {
-    d.message = err(e);
+    // A failed request cannot validate the new filters against the old pick.
+    if (current()) p.deck.message = err(e);
   } finally {
-    d.waiting = false;
-    if (current()) draw();
+    if (current()) {
+      p.drawing = undefined;
+      draw();
+    }
   }
 }
+function watchGroup() {
+  return sheet === 'watch-season' ? 'season' : sheet === 'watch-series' ? 'series' : undefined;
+}
+function seasonLabel(season: number) {
+  return season === 0 ? 'Specials' : season < 0 ? 'Other episodes' : 'Season ' + season;
+}
+const watchStatus = (watched: boolean) => (watched ? 'watched' : 'unwatched');
 const pendingMarks = new Set<string>();
-async function mark(e: Message) {
-  if (pendingMarks.has(e.id)) return;
+async function mark(e: Message, group?: 'season' | 'series') {
   const p = page(),
     owner = link!,
     parents = pages.slice(0, -1);
+  const key = p.filters.parentId || e.id;
+  if (pendingMarks.has(key)) return;
+  // The selected file determines the action, even for a partially watched season or show.
   const watched = !e.watched;
-  const level = e.homeSection === 'continue' && e.level !== 'movie' ? 'episode' : e.level;
-  pendingMarks.add(e.id);
+  const level = group || (p.filters.parentId ? 'episode' : 'movie');
+  const season = e.season ?? p.filters.season;
+  pendingMarks.add(key);
+  sheet = '';
+  draw('watch');
   try {
-    await owner.ask('mark-watched', { id: e.id, level, season: e.season, watched });
+    await owner.ask('mark-watched', { id: e.id, level, ...(group === 'season' && { season }), watched });
   } finally {
-    pendingMarks.delete(e.id);
+    pendingMarks.delete(key);
   }
   if (link !== owner) return;
   // Home, filtered shelves and series totals can change on the PC. Refresh
   // them when revisited, without reselecting a different episode here.
-  for (const parent of parents) {
-    parent.refreshOnReturn = true;
-    if (parent.deck.pick?.id === e.id) parent.deck = deck();
+  for (const parent of parents) parent.refreshOnReturn = true;
+  const result = mystery?.deck;
+  const changesFile = (item: Message) => {
+    if (item.id === e.id) return true;
+    // Clearing a group leaves unfinished episodes at their first viewing position.
+    if (!group || (!watched && !item.watched)) return false;
+    return group === 'series' || (item.season ?? -1) === season;
+  };
+  const pick = result?.pick;
+  // Clearing even one episode makes the series incomplete. Only a whole-show
+  // mark guarantees completion without asking the PC about unloaded episodes.
+  const affectsSeries = group === 'series' || !watched;
+  if (
+    result &&
+    pick &&
+    ((pick.playable && pick.id === e.id) ||
+      (pick.id === p.filters.parentId && (pick.playable ? changesFile(pick) : affectsSeries)))
+  ) {
+    const updated = { ...pick, watched, positionMs: 0, homeSection: undefined };
+    if (fits(updated, result)) result.pick = updated;
+    else {
+      result.pick = undefined;
+      result.message = 'Watch status changed. Draw again for another match.';
+    }
   }
   if (page() !== p) {
-    if (parents.includes(page()) && !player?.active) void load();
+    const current = page();
+    if (!player?.active && (parents.includes(current) || (current.filters.parentId || current.hero?.id) === key))
+      void load();
     return;
   }
-  // A series card can share an ID with its first episode. Only change files.
+  // A series card can share an ID with its first episode.
   for (const item of [p.hero, p.detail, ...p.items]) {
-    if (item?.playable && item.id === e.id) {
+    if (item?.playable && changesFile(item)) {
       item.watched = watched;
       item.positionMs = 0;
       if (item.homeSection === 'continue') item.homeSection = undefined;
     }
   }
+  if (group || !watched) {
+    for (const row of p.seasons || []) {
+      if (group === 'series' || row.season === season) row.watched = watched;
+    }
+  }
+  if (affectsSeries && p.detail?.level === 'series') p.detail.watched = watched;
   const active = (document.activeElement as HTMLElement)?.dataset.focus;
   const onAction = active === 'watch' || active === 'restart' || active === 'hide';
-  draw(onAction && p.hero?.id === e.id ? 'watch' : undefined);
+  const focusId = onAction && p.hero?.id === e.id ? 'watch' : undefined;
+  if (group && !player?.active)
+    toast(
+      (group === 'series' ? 'Entire show' : seasonLabel(season)) + ' marked as ' + watchStatus(watched) + '.',
+      focusId
+    );
+  else draw(focusId);
 }
 async function hideContinue(e: Message) {
   const p = page();
   await link!.ask('hide-continue', { id: e.id, hidden: true });
   if (p !== page()) return;
   if (p.detail) pages.pop();
-  if (page().deck.pick?.id === e.id) page().deck = deck();
+  const pick = mystery?.deck.pick;
+  if (pick && pick.id === e.id && pick.homeSection === 'continue') pick.homeSection = undefined;
   void load();
 }
 async function play(e: Message, position?: number) {
@@ -762,7 +833,7 @@ function back() {
   }
   if (sheet) {
     const prior = sheet;
-    sheet = '';
+    sheet = watchGroup() ? 'watch' : '';
     draw(prior);
     if (player?.active) reveal();
     return;
@@ -967,6 +1038,7 @@ document.addEventListener('keydown', (e) => {
   if (viewer && e.repeat && (key === 'Down' || key === 'Up')) return;
   if (
     (horizontal && (holdActions || inCamera)) ||
+    (key === 'Right' && document.activeElement?.closest('[data-hold-select]')) ||
     (upInLibrary && cameraMenu < 0 && !(e.target instanceof HTMLInputElement))
   ) {
     if (!e.repeat && Date.now() >= updateUntil) {
@@ -1002,13 +1074,19 @@ document.addEventListener('visibilitychange', () => {
 });
 window.addEventListener('pagehide', () => player?.progress());
 
-function Poster({ item, wide = false }: { item: Message; wide?: boolean }) {
+function Poster({ item, wide = false, fallback }: { item: Message; wide?: boolean; fallback?: string }) {
   const [url, set] = useState('');
+  const [attempt, retry] = useState(0);
+  const artwork = attempt === 0 ? item.artwork : attempt === 1 ? fallback : undefined;
+  const failed = () => {
+    set('');
+    if (wide) retry(attempt + 1);
+  };
   const frame = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     set('');
     const owner = link;
-    if (!item.artwork || !owner) return;
+    if (!artwork || !owner) return;
     const main = frame.current?.closest('main');
     // The PC caps the Home shelves. Keep artwork we have visited until we
     // leave Home, so a jump back doesn't fetch and decode each row again.
@@ -1026,7 +1104,7 @@ function Poster({ item, wide = false }: { item: Message; wide?: boolean }) {
       if (pending) return;
       const request = (pending = new AbortController());
       owner.media
-        .get('art/' + item.artwork + (wide ? '/1120' : '/360'), request.signal)
+        .get('art/' + artwork + (wide ? '/1120' : '/360'), request.signal)
         .then((data) => {
           if (request.signal.aborted) return;
           src = URL.createObjectURL(new Blob([data], { type: 'image/jpeg' }));
@@ -1034,10 +1112,15 @@ function Poster({ item, wide = false }: { item: Message; wide?: boolean }) {
           set(src);
         })
         .catch(() => {
-          if (pending === request) pending = undefined;
+          if (pending === request) {
+            pending = undefined;
+            failed();
+          }
         });
     };
-    if (window.IntersectionObserver && frame.current) {
+    // The single hero is always needed. Start it before the grid's
+    // visibility checks and retain it while browsing the episodes.
+    if (!wide && window.IntersectionObserver && frame.current) {
       // Keep poster memory bounded while scrolling a large catalog.
       observer = new IntersectionObserver(
         (entries) => {
@@ -1055,13 +1138,14 @@ function Poster({ item, wide = false }: { item: Message; wide?: boolean }) {
       observer?.disconnect();
       release();
     };
-  }, [item.artwork, link, wide]);
+  }, [artwork, link, wide]);
   return (
     <span ref={frame} class="art" style={wide && url ? { '--poster': 'url(' + url + ')' } : undefined}>
       {url ? (
         <img
           src={url}
           alt=""
+          onError={failed}
           onLoad={(ev) => {
             const img = ev.currentTarget;
             const landscape = img.naturalWidth > img.naturalHeight;
@@ -1072,9 +1156,9 @@ function Poster({ item, wide = false }: { item: Message; wide?: boolean }) {
             }
           }}
         />
-      ) : (
+      ) : !wide || !artwork ? (
         <b>{item.title.slice(0, 1)}</b>
-      )}
+      ) : null}
     </span>
   );
 }
@@ -1339,6 +1423,8 @@ function More({ p }: { p: Page }) {
 }
 function Actions({ item: e, detail = false }: { item: Message; detail?: boolean }) {
   const from = e.positionMs >= 10000;
+  const show = detail && !!page().filters.parentId;
+  const saving = pendingMarks.has(page().filters.parentId || e.id);
   return (
     <div class="actions">
       {e.playable && (
@@ -1360,9 +1446,20 @@ function Actions({ item: e, detail = false }: { item: Message; detail?: boolean 
         </button>
       )}
       {detail && e.playable && (
-        <button data-focus="watch" onClick={() => run(mark(e))}>
-          <Icon name={e.watched ? 'restart' : 'check'} />
-          {e.watched ? 'Mark unwatched' : 'Mark watched'}
+        <button
+          data-focus="watch"
+          data-hold-select={show || undefined}
+          aria-haspopup={show ? 'dialog' : undefined}
+          aria-busy={saving}
+          onClick={() => {
+            if (saving) return;
+            if (!show) return run(mark(e));
+            sheet = 'watch';
+            draw('watch-episode');
+          }}
+        >
+          <Icon name={saving ? 'spinner' : e.watched ? 'restart' : 'check'} />
+          Mark {watchStatus(!e.watched)}
         </button>
       )}
       {e.homeSection === 'continue' && (
@@ -1393,6 +1490,11 @@ function Actions({ item: e, detail = false }: { item: Message; detail?: boolean 
 function Hero({ item: e, detail = false }: { item: Message; detail?: boolean }) {
   const p = page(),
     show = detail && p.filters.parentId;
+  // Continue watching may have opened on a different episode. Its still
+  // isn't a valid fallback once another episode is selected.
+  const parent = p.detail?.level !== 'episode' || p.detail.id === e.id ? p.detail : undefined;
+  const cover = e.artwork ? e : parent || e;
+  const fallback = cover.artwork !== parent?.artwork ? parent?.artwork : undefined;
   const parts = !show && e.level === 'episode' && e.homeSection === 'continue' ? e.title.split(' · ') : [e.title];
   const title = show ? p.title : parts[0];
   const left = e.runtimeMinutes ? Math.max(1, Math.ceil(e.runtimeMinutes - e.positionMs / 60000)) : 0;
@@ -1428,7 +1530,13 @@ function Hero({ item: e, detail = false }: { item: Message; detail?: boolean }) 
   return (
     <div class="hero">
       <div class="backdrop">
-        <Poster item={e.artwork ? e : p.detail || e} wide />
+        {/* A series opens before we know which episode to show. Hold the
+            gradient until that selection resolves, then reveal one image. */}
+        {show && busy ? (
+          <span class="art" />
+        ) : (
+          <Poster key={cover.artwork} item={cover} wide fallback={fallback} />
+        )}
       </div>
       <div class="story">
         <div class="eyebrow">
@@ -1529,10 +1637,10 @@ function Detail({ p }: { p: Page }) {
   );
 }
 function Mystery({ p }: { p: Page }) {
-  const d = p.deck,
+  const d = p.drawing || p.deck,
     e = d.pick;
   return (
-    <div class={'mystery' + (d.waiting ? ' drawing' : '')}>
+    <div class={'mystery' + (p.drawing ? ' drawing' : '')}>
       <div class="mystery-copy">
         <div class="eyebrow">
           <Icon name="Mystery pick" />
@@ -1566,7 +1674,7 @@ function Mystery({ p }: { p: Page }) {
         <div class="actions">
           <button class="primary" data-focus="draw" onClick={() => void reshuffle()}>
             <Icon name="shuffle" />
-            {d.waiting ? 'Drawing…' : 'Draw again'}
+            {p.drawing ? 'Drawing…' : 'Draw again'}
           </button>
           {e?.playable && (
             <button data-focus="pickPlay" onClick={() => run(play(e))}>
@@ -1594,12 +1702,16 @@ function Mystery({ p }: { p: Page }) {
     </div>
   );
 }
-function Home({ p }: { p: Page }) {
+function homeRows(p: Page) {
   const group = (id: string) => p.items.filter((e) => e.homeSection === id);
   const continuing = group('continue'),
     unseen = group('unwatched'),
     suggestions = group('suggestions');
   const hero = continuing.shift() || suggestions.shift() || unseen.shift() || p.items[0];
+  return { continuing, unseen, suggestions, hero };
+}
+function Home({ p }: { p: Page }) {
+  const { continuing, unseen, suggestions, hero } = homeRows(p);
   return (
     <>
       <Hero item={hero} />
@@ -1646,6 +1758,70 @@ function Home({ p }: { p: Page }) {
         ) : null;
       })}
     </>
+  );
+}
+function WatchMenu({ item }: { item: Message }) {
+  const group = watchGroup();
+  const target = watchStatus(!item.watched);
+  const season = item.season ?? page().filters.season;
+  const label = seasonLabel(season);
+  function confirm(scope: 'season' | 'series') {
+    sheet = 'watch-' + scope;
+    draw('watch-cancel');
+  }
+  return (
+    <div
+      class="veil watch-veil"
+      onMouseDown={(event) => {
+        if (!(event.target as Element).closest('button')) event.preventDefault();
+      }}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) back();
+      }}
+    >
+      <div
+        class="confirm watch-menu"
+        data-modal
+        data-hold-select
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="watch-title"
+      >
+        {group ? (
+          <>
+            <h2 id="watch-title">
+              Mark {group === 'season' ? label : 'the entire show'} as {target}?
+            </h2>
+            <button data-focus="watch-cancel" data-default onClick={back}>
+              <Icon name="back" /> Cancel
+            </button>
+            <button data-focus="watch-confirm" onClick={() => run(mark(item, group))}>
+              <Icon name={item.watched ? 'restart' : 'check'} /> Mark {target}
+            </button>
+          </>
+        ) : (
+          <>
+            <header>
+              <h2 id="watch-title">Mark as {target}</h2>
+              <button class="round" data-focus="watch-close" aria-label="Close" onClick={back}>
+                <Icon name="close" />
+              </button>
+            </header>
+            <button data-focus="watch-episode" data-default onClick={() => run(mark(item))}>
+              <Icon name="Shows" /> This episode
+            </button>
+            {season != null && (
+              <button data-focus="watch-season" onClick={() => confirm('season')}>
+                <Icon name="season" /> {label}
+              </button>
+            )}
+            <button data-focus="watch-series" onClick={() => confirm('series')}>
+              <Icon name="series" /> Entire show
+            </button>
+          </>
+        )}
+      </div>
+    </div>
   );
 }
 function ConfirmForget() {
@@ -2648,6 +2824,7 @@ function App() {
       )}
       {sheet === 'address' && <ChangeAddress />}
       {sheet === 'forget' && <ConfirmForget />}
+      {(sheet === 'watch' || watchGroup()) && <WatchMenu item={page().hero!} />}
       {notice && (
         <div class="toast" role="status">
           {notice}

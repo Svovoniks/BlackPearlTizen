@@ -136,11 +136,37 @@ test('TV preparation, promotion, resume, seek, cancellation and decoder fallback
     await page.evaluate(() => player.open(item));
     assert.equal(await page.evaluate(() => Boolean(messages.find((m) => m.type === 'watch').prepared)), true);
     await page.waitForFunction(() => player.position > 5300 && !player.paused);
+    const src = await page.evaluate(async () => {
+      await player.toggle();
+      const v = document.querySelector('video');
+      const src = v.src;
+      player.seek(26800);
+      if (player.loading) throw Error('Seek replaced the player');
+      return src;
+    });
+    const decoded = (target) =>
+      page.waitForFunction(
+        (target) => {
+          const v = document.querySelector('video');
+          return v.readyState >= 3 && !v.seeking && v.paused && Math.abs(player.position - target) < 100;
+        },
+        target,
+        { timeout: 5000 }
+      );
+    await decoded(26800);
+    await page.evaluate(() => {
+      player.seek(2100);
+      player.seek(17000);
+      player.seek(4000);
+    });
+    await decoded(4000);
     await page.evaluate(async () => {
       await player.toggle();
-      player.seek(26800);
+      player.seek(22100);
     });
-    await page.waitForFunction(() => !player.loading && player.paused && player.position >= 26750);
+    await page.waitForFunction(() => player.position > 22300 && !player.paused);
+    assert.equal(await page.evaluate(() => document.querySelector('video').src), src);
+    assert.equal(await page.evaluate(() => messages.filter((m) => m.type === 'watch').length), 1);
     await page.evaluate(() => player.stop());
     assert.equal(await page.evaluate(() => document.querySelector('video').hasAttribute('src')), false);
   }
@@ -178,6 +204,86 @@ test('TV preparation, promotion, resume, seek, cancellation and decoder fallback
     return result;
   });
   assert.deepEqual(next, [true, true, true, '1']);
+  // A real episode step starts at zero even when the PC has a saved position.
+  const episodeSrc = await page.evaluate(async () => {
+    messages.length = 0;
+    await player.open({ id: '0' }, 24000);
+    player.autoplay = false;
+    player.stream.next = { id: '1' };
+    player.stream.queue = { id: 'q', index: 3 };
+    const v = document.querySelector('video');
+    v.dispatchEvent(new Event('timeupdate'));
+    player.autoplay = true;
+    player.loop = 2;
+    v.dispatchEvent(new Event('timeupdate'));
+    player.loop = 0;
+    if (player.warm) throw Error('Unexpected preparation');
+    v.dispatchEvent(new Event('timeupdate'));
+    return v.src;
+  });
+  await page.waitForFunction(() => player.warm?.direct);
+  const prepared = await page.evaluate(async () => {
+    const d = player.warm.direct;
+    await d.prefetch();
+    const v = document.querySelector('video');
+    return [v.src, d.start, messages.map((m) => m.type), player.warm.token];
+  });
+  assert.deepEqual(prepared.slice(0, 3), [episodeSrc, 0, ['watch', 'prepare-stream']]);
+  await page.evaluate(() => player.seek(29500));
+  await page.waitForFunction(() => player.countdown > 0);
+  const promoted = await page.evaluate(async () => {
+    const d = player.warm.direct;
+    await player.step(false);
+    const watch = messages.filter((m) => m.type === 'watch').at(-1);
+    const result = [watch.prepared, watch.queue, watch.queueIndex, player.direct === d, player.stream.id];
+    player.stop(false);
+    return result;
+  });
+  assert.deepEqual(promoted, [prepared[3], 'q', 4, true, '1']);
+  // HLS preparation leaves the current connection alone when playback is
+  // short of buffered data, and discards its segment when seeking away.
+  const speculative = await page.evaluate(async () => {
+    const calls = [];
+    let end = 25;
+    const video = {
+      currentTime: 24,
+      buffered: { length: 1, start: () => 20, end: () => end }
+    };
+    const link = {
+      streamV1: true,
+      send: (m) => calls.push(m.type),
+      ask: async (type, f) => {
+        calls.push([type, f.id, f.quality, f.audioLanguage]);
+        return { streamId: 'warm', kind: 'hls', segmentMs: 4000, durationMs: 30000, positionMs: 16000 };
+      },
+      media: {
+        get: async (key) => {
+          calls.push(key);
+          return new ArrayBuffer(1);
+        }
+      }
+    };
+    const p = new tv.Player(
+      video,
+      link,
+      () => {},
+      () => {}
+    );
+    p.stream = { durationMs: 30000, first: { id: 'first' } };
+    p.hasFrame = true;
+    p.lastSave = Date.now();
+    p.audioHint = { audioLanguage: 'en' };
+    p.loop = 1;
+    video.ontimeupdate();
+    if (calls.length) throw Error('Preparation competing with playback');
+    end = 30;
+    video.ontimeupdate();
+    video.ontimeupdate();
+    await Promise.resolve();
+    await p.seekTo(2000);
+    return calls;
+  });
+  assert.deepEqual(speculative, [['prepare-stream', 'first', '1080p', 'en'], 'stream/warm/0', 'discard-stream']);
   // A capability claim alone cannot guarantee actual decoder support.
   await page.evaluate(async () => {
     messages.length = 0;

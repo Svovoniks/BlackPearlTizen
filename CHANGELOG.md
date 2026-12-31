@@ -1,5 +1,13 @@
 # BlackPearl for Samsung TV
 
+## 0.1.11
+
+- Mark an episode, a season or an entire show as watched or unwatched. The selected episode determines the action. Season and show changes ask for confirmation.
+- On compatible PCs, the TV starts preparing video when you open a title or pause on Play or Resume. It can also prepare the next episode or queue item during the last seven seconds of playback.
+- Seeking in direct playback now reuses the open video and its index to reduce trips back to the preparing screen.
+- Lighter transitions reduce work on slower TVs. Title artwork appears in its final layout, and tapping Up no longer flashes the Jump to top prompt.
+- Mystery pick remembers your draw and filters when you switch sections during the same session.
+
 ## 0.1.10
 
 - Start an update from BlackPearl for Windows 0.3.215 or later while the TV library is open, even if you just used the remote. Automatic updates still wait for 90 seconds of inactivity. Installing this version from an older TV app still needs that wait once.

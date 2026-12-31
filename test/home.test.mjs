@@ -360,6 +360,10 @@ test(
     async function toggleWatch(expected, episode) {
       const action = tv.locator('[data-focus=watch]');
       await tv.keyboard.press('Enter');
+      if (episode) {
+        await tv.locator('[data-focus=watch-episode]:focus').waitFor();
+        await tv.keyboard.press('Enter');
+      }
       const state = tv.locator('.story .watch-state');
       await state.filter({ hasText: new RegExp('^' + expected + '$') }).waitFor();
       assert.equal(await action.evaluate((button) => document.activeElement === button), true);
@@ -470,11 +474,43 @@ test(
     await tv.locator('[data-focus=watch]:focus').waitFor();
     await toggleWatch('Watched', /Signal 2/);
     await toggleWatch('Unwatched', /Signal 2/);
+    // Read both seasons over a separate connection. The TV has only loaded season one.
+    for (const [scope, firstWatched, secondWatched] of [
+      ['series', true, true],
+      ['season', false, true],
+      ['season', true, true],
+      ['series', false, false]
+    ]) {
+      const target = firstWatched ? 'watched' : 'unwatched';
+      assert.equal(await tv.locator('[data-focus=watch]').innerText(), 'Mark ' + target);
+      await tv.keyboard.press('Enter');
+      assert.equal(await tv.locator('#watch-title').innerText(), 'Mark as ' + target);
+      await tv.keyboard.press('ArrowDown');
+      if (scope === 'series') await tv.keyboard.press('ArrowDown');
+      await tv.locator('[data-focus=watch-' + scope + ']:focus').waitFor();
+      await tv.keyboard.press('Enter');
+      await tv.locator('[data-focus=watch-cancel]:focus').waitFor();
+      const subject = scope === 'series' ? 'the entire show' : 'Season 1';
+      assert.equal(await tv.locator('#watch-title').innerText(), 'Mark ' + subject + ' as ' + target + '?');
+      assert.equal(await tv.locator('[data-focus=watch-confirm]').innerText(), 'Mark ' + target);
+      await tv.keyboard.press('ArrowDown');
+      await tv.keyboard.press('Enter');
+      await tv.locator('[data-focus=watch][aria-busy=false]:focus').waitFor();
+      assert.match(await tv.locator('.episodes .current strong').innerText(), /Signal 2/);
+      const state = firstWatched ? 'Watched' : 'Unwatched';
+      assert.deepEqual(await tv.locator('.episodes .watch-state').allInnerTexts(), [state, state]);
+      for (const season of [1, 2]) {
+        const { entries } = await ask('browse', { parentId: 'ep1', season, page: 0 });
+        assert.equal(entries.length, 2);
+        for (const entry of entries) assert.equal(entry.watched, season === 1 ? firstWatched : secondWatched);
+      }
+    }
     await tv.keyboard.press('ArrowDown');
     await tv.keyboard.press('ArrowRight');
     await tv.locator('[data-focus="season2"]:focus').waitFor();
     await tv.keyboard.press('Enter');
     await tv.locator('.card').filter({ hasText: 'Signal 3' }).waitFor();
+    assert.deepEqual(await tv.locator('.episodes .watch-state').allInnerTexts(), ['Unwatched', 'Unwatched']);
     await tv.keyboard.press('Escape');
     await section('Settings');
     await tv.keyboard.press('ArrowRight');
@@ -546,7 +582,10 @@ test(
     await tv.locator('[data-focus="entry36"]:focus').waitFor();
     await tv.keyboard.down('ArrowUp');
     const jumpHint = tv.getByText('Hold to jump to top', { exact: true });
-    await jumpHint.waitFor();
+    // The prompt appears only during the last part of a deliberate hold.
+    const waitForJumpHint = () =>
+      tv.waitForFunction(() => document.querySelector('.hold-help')?.textContent === 'Hold to jump to top');
+    await waitForJumpHint();
     await tv.keyboard.down('ArrowUp');
     assert.equal(await tv.locator('[data-focus="entry36"]:focus').count(), 1);
     await tv.locator('[data-focus="first"]:focus').waitFor();
@@ -708,7 +747,8 @@ test(
     await tv.waitForFunction(() => document.querySelector('.home').scrollTop > 0);
     // A short press keeps the current shelf focused until release, then moves once.
     await tv.keyboard.down('ArrowUp');
-    await jumpHint.waitFor();
+    await tv.waitForTimeout(330);
+    assert.equal(await jumpHint.count(), 0);
     assert.equal(await tv.locator('.home .rail').last().locator('button:focus').count(), 1);
     await tv.keyboard.up('ArrowUp');
     assert.equal(
@@ -722,7 +762,7 @@ test(
     await tv.keyboard.press('ArrowDown');
     assert.equal(await tv.locator('.home .rail').last().locator('button:focus').count(), 1);
     await tv.keyboard.down('ArrowUp');
-    await jumpHint.waitFor();
+    await waitForJumpHint();
     assert.equal(await jumpHint.evaluate((hint) => getComputedStyle(hint, '::after').animationName), 'fill-hold');
     const startTop = await tv.locator('.home').evaluate((main) => main.scrollTop);
     await tv.waitForFunction((start) => {

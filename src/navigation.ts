@@ -1,15 +1,20 @@
-import { scrollForFocus } from './motion';
+import { destination, scrollForFocus } from './motion';
 
 // Use explicit row order for shelves and grids, geometry for variable-width controls.
+const controls =
+  'button:not([disabled]):not([data-jump]),input:not([disabled]),.detail p[tabindex],[role="slider"]';
+const visible = (el: HTMLElement) =>
+  el.offsetWidth > 0 && (!el.matches('.detail p') || el.scrollHeight > el.clientHeight);
+const scope = () => document.querySelector('[data-modal]') || document;
 export function buttons() {
-  const root = document.querySelector('[data-modal]') || document;
-  return Array.from(
-    root.querySelectorAll<HTMLElement>(
-      'button:not([disabled]):not([data-jump]),input:not([disabled]),.detail p[tabindex],[role="slider"]'
-    )
-  ).filter((el) => el.offsetWidth > 0 && (!el.matches('.detail p') || el.scrollHeight > el.clientHeight));
+  return Array.from(scope().querySelectorAll<HTMLElement>(controls)).filter(visible);
 }
 export function focus(id?: string) {
+  // Opening the rail or returning to a card should not measure every tile.
+  if (id) {
+    const named = scope().querySelector<HTMLElement>('[data-focus="' + CSS.escape(id) + '"]');
+    if (named?.matches(controls) && visible(named)) return select(named);
+  }
   const all = buttons();
   const target =
     (id && all.find((el) => el.dataset.focus === id)) ||
@@ -227,8 +232,7 @@ export const keyNames: Record<number, string> = {
 
 // Back and Select wait for release. Up can jump as soon as the hold completes.
 export function arrowShortcuts(send: (key: string) => void) {
-  const holdMs = 750,
-    hintMs = 220;
+  const holdMs = 750;
   let held: { key: string; target: Element | null; start: number; timer: number } | undefined;
   const hint = document.createElement('div');
   hint.className = 'hold-help';
@@ -243,22 +247,29 @@ export function arrowShortcuts(send: (key: string) => void) {
     if (held?.key === key) return;
     cancel();
     const target = document.activeElement;
+    // A remote can take several hundred milliseconds to send a tap's keyup.
+    // Keep the jump prompt out of ordinary navigation and off unscrolled pages.
+    const hintMs = key === 'Up' ? 500 : 220;
     held = {
       key,
       target,
       start: performance.now(),
       timer: window.setTimeout(() => {
-        if (document.activeElement !== target) return cancel();
-        target?.classList.add('holding');
+        if (!held || document.activeElement !== target) return cancel();
+        const remaining = holdMs - (performance.now() - held.start);
+        if (key === 'Up' && remaining <= 0) return release(key, true);
         const action = key === 'Up' ? 'jump to top' : key === 'Right' ? 'select' : 'go back';
-        hint.textContent = 'Hold to ' + action;
-        hint.style.setProperty('--fill-ms', holdMs - hintMs + 'ms');
-        document.body.appendChild(hint);
-        if (held)
-          held.timer = window.setTimeout(() => {
-            if (key === 'Up') return release(key, true);
-            hint.textContent = 'Release to ' + action;
-          }, holdMs - hintMs);
+        const main = target?.closest('main.library');
+        if (key !== 'Up' || (main && destination(main) > 0)) {
+          target?.classList.add('holding');
+          hint.textContent = 'Hold to ' + action;
+          hint.style.setProperty('--fill-ms', Math.max(0, remaining) + 'ms');
+          document.body.appendChild(hint);
+        }
+        held.timer = window.setTimeout(() => {
+          if (key === 'Up') return release(key, true);
+          hint.textContent = 'Release to ' + action;
+        }, remaining);
       }, hintMs)
     };
   }

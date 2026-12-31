@@ -16,7 +16,7 @@ export function startTime(s: Message, from?: number) {
 // One selection, one short lease. Never start playback or create a viewing
 // until a separate watch has confirmed the item, tracks and file revision.
 export class Preparation {
-  private delay: number;
+  private delay = 0;
   private expiry = 0;
   private expiresAt = 0;
   private cancel = new AbortController();
@@ -28,9 +28,13 @@ export class Preparation {
     private link: Link,
     private video: HTMLVideoElement,
     readonly id: string,
-    readonly dataOnly = false
+    private options: { dataOnly?: boolean; fields?: Message; from?: number; delay?: number } = {}
   ) {
-    this.delay = window.setTimeout(() => void this.begin(), 120);
+    if (options.delay === 0) void this.begin();
+    else this.delay = window.setTimeout(() => void this.begin(), options.delay ?? 120);
+  }
+  get dataOnly() {
+    return !!this.options.dataOnly;
   }
   private async begin() {
     this.pending = true;
@@ -42,16 +46,18 @@ export class Preparation {
         id: this.id,
         quality: 'auto',
         network: 'home',
-        ...capabilities(this.link)
+        ...capabilities(this.link),
+        ...this.options.fields
       });
       if (signal.aborted) return;
       this.token = s.streamId;
+      const start = startTime(s, this.options.from);
       if (s.kind === 'direct') {
-        this.direct = new Direct(this.link.media, this.video, s, startTime(s));
+        this.direct = new Direct(this.link.media, this.video, s, start);
         if (this.dataOnly) await this.direct.prefetch();
         else await this.direct.warm();
       } else if (s.kind === 'hls') {
-        const index = Math.floor((startTime(s) * 1000) / s.segmentMs);
+        const index = Math.floor((start * 1000) / s.segmentMs);
         const bytes = this.link.media.get('stream/' + s.streamId + '/' + index, signal);
         this.segment = { index, bytes };
         await bytes;
@@ -61,8 +67,8 @@ export class Preparation {
       if (this.pending) this.close();
     }
   }
-  get expiresSoon() {
-    return this.cancel.signal.aborted || (this.expiresAt > 0 && this.expiresAt - Date.now() < 5000);
+  expiresWithin(ms: number) {
+    return this.cancel.signal.aborted || (this.expiresAt > 0 && this.expiresAt - Date.now() < ms);
   }
   take() {
     clearTimeout(this.delay);

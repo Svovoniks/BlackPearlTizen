@@ -46,10 +46,12 @@ function original(stream: Message, get: (name: string) => Promise<ArrayBuffer>) 
         for (let at = start; at < end;) {
           const index = Math.floor(at / blockSize);
           const pending = blockAt(index);
-          // Keep one sequential request in flight over the LAN. Random index
-          // lookups and seeks do not start a second chain of speculative reads.
-          if (index === last + 1 && (index + 1) * blockSize < stream.length)
-            void blockAt(index + 1).catch(() => blocks.delete(index + 1));
+          // Let the PC queue the next two blocks during sequential reads.
+          // Index lookups and random seeks only request the block they need.
+          if (index === last + 1) {
+            for (let next = index + 1; next <= index + 2 && next * blockSize < stream.length; next++)
+              void blockAt(next).catch(() => blocks.delete(next));
+          }
           last = index;
           const block = await pending;
           const offset = at % blockSize;
@@ -158,7 +160,7 @@ async function* fragments(packets: Packets, signal: AbortSignal) {
   if (chunks.length) yield flush();
 }
 
-function update(buffer: SourceBuffer, signal: AbortSignal, action: () => void) {
+function update(buffer: SourceBuffer, signal: AbortSignal, action?: () => void) {
   return new Promise<void>((resolve, reject) => {
     const done = () => {
       buffer.removeEventListener('updateend', done);
@@ -174,7 +176,7 @@ function update(buffer: SourceBuffer, signal: AbortSignal, action: () => void) {
     buffer.addEventListener('error', fail);
     buffer.addEventListener('updateend', done);
     try {
-      action();
+      action?.();
     } catch {
       fail();
     }
@@ -184,7 +186,14 @@ function update(buffer: SourceBuffer, signal: AbortSignal, action: () => void) {
 export class Direct {
   droppedTrack = false;
   private cancel = new AbortController();
+  // Input, its index and the block cache live for the whole stream. A
+  // different lifetime controls the packet readers for each seek.
+  private pass = new AbortController();
   private input: Input;
+  private get: (name: string, signal?: AbortSignal) => Promise<ArrayBuffer>;
+  private failed?: () => void;
+  private refilling = false;
+  private seekTimer = 0;
   private tracks: Promise<ReturnType<typeof fragments>[]>;
   private primed?: ReturnType<Direct['prime']>;
   private initial?: ReturnType<Direct['firstFragments']>;
@@ -201,30 +210,32 @@ export class Direct {
   ) {
     const { signal } = this.cancel;
     let reads = 0;
-    const get = async (name: string) => {
+    this.get = async (name, request = signal) => {
       // A long first GOP may exceed the budget. Suspend it until Play.
       if (++reads > 40) await this.activated;
-      if (signal.aborted) throw Error('Preparation stopped');
-      return media.get('stream/' + stream.streamId + '/' + name, signal);
+      if (request.aborted) throw Error('Preparation stopped');
+      return media.get('stream/' + stream.streamId + '/' + name, request);
     };
-    const input = (this.input = original(stream, get));
-    this.tracks = (async () => {
-      const [video] = await input.getVideoTracks();
-      const tracks = [fragments(originalPackets(video, start), signal)];
-      if (stream.audioTrack != null) {
-        const audio = stream.audioOnly
-          ? converted(stream, start, get)
-          : originalPackets((await input.getAudioTracks())[stream.audioTrack], start);
-        tracks.push(fragments(audio, signal));
-      }
-      return tracks;
-    })();
+    this.input = original(stream, this.get);
+    this.tracks = this.tracksAt(start, this.pass.signal);
+  }
+  private async tracksAt(start: number, signal: AbortSignal) {
+    const { stream, input } = this;
+    const [video] = await input.getVideoTracks();
+    const tracks = [fragments(originalPackets(video, start), signal)];
+    if (stream.audioTrack != null) {
+      const audio = stream.audioOnly
+        ? converted(stream, start, (name) => this.get(name, signal))
+        : originalPackets((await input.getAudioTracks())[stream.audioTrack], start);
+      tracks.push(fragments(audio, signal));
+    }
+    return tracks;
   }
   private async firstFragments() {
     const tracks = await this.tracks;
     return Promise.all(tracks.map((track) => track.next()));
   }
-  // A slideshow may still be using the TV's only video surface. Read and
+  // Another episode or slide may still be using the TV's only video surface. Read and
   // remux the first pieces without attaching a new MediaSource to it.
   prefetch() {
     return (this.initial ??= this.firstFragments());
@@ -234,7 +245,9 @@ export class Direct {
   }
   close() {
     if (this.cancel.signal.aborted) return;
+    clearTimeout(this.seekTimer);
     this.cancel.abort();
+    this.pass.abort();
     this.resume();
     if (this.video.src === this.url) {
       this.video.removeAttribute('src');
@@ -254,7 +267,7 @@ export class Direct {
       signal.addEventListener('abort', () => reject(Error('Stopped')), { once: true });
     });
     video.src = this.url = URL.createObjectURL(source);
-    const [tracks, initial] = await Promise.all([this.tracks, this.prefetch(), open]);
+    const [initial] = await Promise.all([this.prefetch(), open]);
     if (signal.aborted) throw Error('Stopped');
     this.initial = undefined;
     source.duration = this.stream.durationMs / 1000;
@@ -267,16 +280,64 @@ export class Direct {
     );
     if (signal.aborted) throw Error('Stopped');
     if (this.start) video.currentTime = this.start;
-    return { tracks, buffers, source };
+    return { buffers, source };
   }
-  async play(paused: boolean) {
+  async play(paused: boolean, failed: () => void) {
     this.resume();
-    const { signal } = this.cancel;
-    const { video } = this;
-    const { tracks, buffers, source } = await this.warm();
+    this.failed = failed;
+    const { signal } = this.pass;
+    const [tracks, { buffers, source }] = await Promise.all([this.tracks, this.warm()]);
     if (signal.aborted) return;
-    if (video.error) throw Error('Cannot decode this format');
-    const playing = paused ? undefined : video.play();
+    if (this.video.error) throw Error('Cannot decode this format');
+    const playing = paused ? undefined : this.video.play();
+    await Promise.all([playing, this.pump(tracks, buffers, source, signal)]);
+  }
+  seek(target: number) {
+    clearTimeout(this.seekTimer);
+    const { buffered } = this.video;
+    if (!this.refilling) {
+      for (let i = 0; i < buffered.length; i++) {
+        if (buffered.start(i) <= target && target < buffered.end(i)) return;
+      }
+    }
+    // Keep the decoder and stream open. Only restart the packet iterators
+    // at the new keyframe. A later seek supersedes any outstanding refill.
+    this.pass.abort();
+    this.pass = new AbortController();
+    const { signal } = this.pass;
+    this.refilling = true;
+    // A decoder can stall without a buffer error. Retain the same recovery
+    // deadline as the old reopen path, including when seeking on pause.
+    this.seekTimer = window.setTimeout(() => {
+      if (this.video.seeking) this.failed?.();
+    }, 8000);
+    void this.refill(target, signal).catch(() => {
+      if (!signal.aborted) this.failed?.();
+    });
+  }
+  private async refill(target: number, signal: AbortSignal) {
+    this.tracks = this.tracksAt(target, signal);
+    const [tracks, { buffers, source }] = await Promise.all([this.tracks, this.warm()]);
+    if (signal.aborted) return;
+    await Promise.all(
+      buffers.map(async (buffer) => {
+        // A pending MSE operation can outlive the JS promise we cancelled.
+        if (buffer.updating) await update(buffer, signal);
+        if (signal.aborted) return;
+        if (buffer.buffered.length) await update(buffer, signal, () => buffer.remove(0, Infinity));
+      })
+    );
+    if (signal.aborted) return;
+    this.refilling = false;
+    await this.pump(tracks, buffers, source, signal);
+  }
+  private async pump(
+    tracks: ReturnType<typeof fragments>[],
+    buffers: SourceBuffer[],
+    source: MediaSource,
+    signal: AbortSignal
+  ) {
+    const { video } = this;
     // MSE advances only through the intersection of both tracks until EOS.
     // If one ends early the other's read-ahead limit can prevent EOS forever.
     // Release an exhausted track only once playback runs out of its samples.
@@ -315,12 +376,14 @@ export class Direct {
         }
         if (buffer.buffered.length && buffer.buffered.start(0) < cut - 4)
           await update(buffer, signal, () => buffer.remove(0, cut));
-        await update(buffer, signal, () => buffer.appendBuffer(part.value.data));
+        if (!signal.aborted) await update(buffer, signal, () => buffer.appendBuffer(part.value.data));
       }
     });
-    const finished = Promise.all(pumps).then(() => {
+    try {
+      await Promise.all(pumps);
       if (!signal.aborted && source.readyState === 'open') source.endOfStream();
-    });
-    await Promise.all([playing, finished]);
+    } catch (e) {
+      if (!signal.aborted) throw e;
+    }
   }
 }

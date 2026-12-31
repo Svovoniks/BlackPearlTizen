@@ -34,29 +34,31 @@ export function scrollForFocus(
     return;
   }
   cancelScroll(view);
-  if (!smooth) return;
+  // Don't start a fresh glide from a half-finished one on each key repeat.
+  // align() has already put this view at the latest logical destination.
+  if (!smooth || (previous && animate !== 'jump')) return;
 
   const horizontal = axis === 'scrollLeft';
   const distance = Math.abs(end - start) / (horizontal ? window.innerWidth : window.innerHeight);
   const jump = animate === 'jump';
-  const duration = jump
-    ? Math.min(480, 225 + distance * 110)
-    : previous
-      ? 160
-      : Math.min(290, 145 + distance * 145);
+  const duration = jump ? Math.min(280, 160 + distance * 60) : Math.min(165, 95 + distance * 70);
   const began = performance.now();
+  let last = began;
   const run = { end, frame: 0 };
   view[axis] = start;
   function tick(now: number) {
     if (!view.isConnected) return;
     const t = Math.max(0, (now - began) / duration);
-    if (t >= 1 || reduced.matches) {
+    // On a busy TV, finish rather than replaying a few widely spaced frames.
+    if (t >= 1 || now - last > 75 || reduced.matches) {
       view[axis] = end;
       journeys.delete(view);
       return;
     }
-    // A confirmed jump starts at rest. Single steps keep their quick response.
-    const progress = jump ? t * t * (3 - 2 * t) : t * (1 + t * (1 - t));
+    last = now;
+    // A confirmed jump starts at rest. Let a single step travel most of
+    // the way in the first half so the focus ring comes into view promptly.
+    const progress = jump ? t * t * (3 - 2 * t) : t * (2 - t);
     view[axis] = start + (end - start) * progress;
     run.frame = requestAnimationFrame(tick);
   }
