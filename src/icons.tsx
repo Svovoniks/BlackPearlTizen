@@ -20,6 +20,7 @@ const icons: Record<string, string> = {
   previous: 'M5 5v14M19 5 8 12l11 7z',
   next: 'M19 5v14M5 5l11 7-11 7z',
   audio: 'M3 10h4l5-5v14l-5-5H3zM16 9q3 3 0 6M19 6q6 6 0 12',
+  download: 'M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5',
   subtitle: 'M4 5h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V7q0-2 2-2zM6 11h3m4 0h5m-12 4h7m3 0h2',
   quality: 'M4 4h16v16H4z M8 8h8v8H8z',
   loop,

@@ -61,7 +61,7 @@ Allow the PC app through Windows Firewall on the private network. Open **Setting
 1. Open BlackPearl on the TV. Enter the **PC address and port** from the Samsung TV card. Give the display a recognizable name.
 2. Select **Show pairing code**. Enter the groups of hex characters on the PC and choose **Pair TV**, or use the phone instructions below. The one-use code expires after two minutes.
 3. Tap the arrows to move, **OK** to select and **Back** to go back. Move left from the first tile of a row to open the sidebar. Press **Right** to enter a category or return to your place in the current one. More titles load as you scroll.
-4. The PC saves viewing progress. To allow manual watched marks and edits to Continue watching, enable the separate permission under the paired TV. Remove the TV from the PC's list to revoke its access.
+4. The PC saves viewing progress. The permission under the paired TV allows manual watched marks, changes to Continue watching and online subtitle downloads. Remove the TV from the PC's list to revoke its access.
 
 On Home, Up and Down move one row at a time. Moving back to Continue watching reveals the full banner. Choose **Mystery pick** in the sidebar to redraw with watch history, type and length filters. Your last completed draw and filters stay in memory when switching sections during the same session. Long night includes films over two hours and shows with at least six episodes when the PC supplies that information.
 
@@ -83,6 +83,10 @@ During playback, press **Up** to focus the timeline, even when the controls are 
 When autoplay is on and another episode or queue item is available, **Up next** appears at the end. Choose **Play now**, **Cancel** to return to the library, or wait 15 seconds to continue automatically.
 
 The speaker and subtitle buttons show the selected languages and track details such as **5.1** or **SDH**. **Off** means subtitles are available but disabled. Audio, subtitles and quality open above the player controls. The repeat icon cycles through off, repeat all and repeat one.
+
+With BlackPearl desktop **0.3.217 or later**, open **Subtitles → Search online** during playback or select the subtitle icon on a film or episode page. Enable **Allow watch history edits and subtitle downloads** for that TV under **Settings → Profile** on the PC. If you already allowed watch history edits, downloads are enabled too. Older hosts keep their existing track menus.
+
+The PC searches OpenSubtitles.com using the selected video and your desktop language preferences. You can edit the title or choose a language. Select a release to download it using the PC’s configured account and daily allowance. The PC saves subtitles beside the video, matching its name and adding the language (for example, `Movie.en.srt` for `Movie.mkv`). If the video folder is read-only, the PC saves them in BlackPearl’s data folder instead. The TV checks both locations for SRT, ASS and SSA text files each time you play the video. During playback the player briefly reloads at the same position with the new track selected. From a title page, the selection applies when you play that video.
 
 Change autoplay and subtitle size under **Settings**. The size applies to text subtitles. Subtitles already embedded in video frames keep their original size.
 

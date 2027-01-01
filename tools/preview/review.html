@@ -224,6 +224,7 @@
               <option>Player</option>
               <option>Audio</option>
               <option>Subtitles</option>
+              <option>Download subtitles</option>
               <option>Quality</option>
               <option>Up next</option>
             </optgroup>
@@ -293,7 +294,9 @@
       window.updateScene = ({ key: screen, holdActions = false, holdTop = false }) => {
         where = screen;
         jump.value = screen;
-        const playback = ['Player', 'Audio', 'Quality', 'Subtitles', 'Up next'].includes(screen);
+        const playback = ['Player', 'Audio', 'Quality', 'Subtitles', 'Download subtitles', 'Up next'].includes(
+          screen
+        );
         const offer = el('offer');
         offer.textContent = playback ? 'Show up next' : screen === 'Home' ? 'Controls' : 'Try on Home';
         offer.title = playback

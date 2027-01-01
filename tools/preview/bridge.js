@@ -214,7 +214,32 @@ function catalog(f) {
     pageSize
   };
 }
+const savedSubtitles = new Map();
 const host = {
+  subtitleLanguages: [
+    'ar',
+    'zh',
+    'da',
+    'nl',
+    'en',
+    'fi',
+    'fr',
+    'de',
+    'el',
+    'he',
+    'hi',
+    'it',
+    'ja',
+    'ko',
+    'no',
+    'pl',
+    'pt',
+    'ru',
+    'es',
+    'sv',
+    'tr',
+    'uk'
+  ],
   camera: true,
   cameraFolders: true,
   cameraWarm: true,
@@ -225,6 +250,36 @@ const host = {
     if (k === 'queues') return { queues: qs };
     if (k === 'browse') return catalog(f);
     const e = clips.get(f.id) || find(f.id);
+    if (k === 'tv-subtitle-search') {
+      const language = f.language || 'en';
+      const query = e.episode
+        ? find(e.id).title + ' S' + String(e.season).padStart(2, '0') + 'E' + String(e.episode).padStart(2, '0')
+        : e.title + ' (' + e.year + ')';
+      const release = (f.query || query).replace(/[()]/g, '').replace(/ /g, '.');
+      const results = [
+        ['1080p.WEB-DL', 'Made for this file · Trusted uploader · 8,237 downloads'],
+        ['BluRay.1080p', 'For the hard of hearing · 3,940 downloads · 24 fps'],
+        ['WEBRip.2160p', 'Trusted uploader · 1,805 downloads'],
+        ['1080p.HDTV', 'Foreign parts only · 672 downloads'],
+        ['720p.WEB', '451 downloads · 24 fps'],
+        ['Remux', '97 downloads']
+      ].map(([suffix, detail]) => ({ language, release: release + '.' + suffix, detail }));
+      return { search: language, query, languages: [language], results };
+    }
+    if (k === 'tv-subtitle-download') {
+      const subtitleKey = f.search + f.index;
+      const tracks = savedSubtitles.get(f.id) || [];
+      if (!tracks.some((t) => t.key === subtitleKey)) {
+        tracks.push({
+          index: subtitleTracks.length + tracks.length,
+          key: subtitleKey,
+          language: f.search,
+          title: 'Downloaded'
+        });
+        savedSubtitles.set(f.id, tracks);
+      }
+      return { subtitleKey, message: 'Sample subtitles saved beside the video.' };
+    }
     if (k === 'mark-watched') {
       const title = find(f.id);
       const files =
@@ -338,6 +393,8 @@ class DemoPlayer extends Player {
     simulateTimeline();
     video.style.objectFit = 'cover';
     const e = item.title ? item : find(item.id),
+      tracks = [...subtitleTracks, ...(savedSubtitles.get(e.id) || [])],
+      saved = tracks.find((t) => t.key && t.key === options?.subtitleKey),
       list =
         e.level === 'episode'
           ? episodes(find(e.id), e.season)
@@ -357,19 +414,23 @@ class DemoPlayer extends Player {
       qualities: ['360p', '480p', '720p', '1080p'],
       durationMs: e.runtimeMinutes * 60000,
       audioTracks,
-      audioTrack: 0,
-      subtitleTracks,
-      subtitleTrack: e.level === 'episode' ? -1 : 0,
+      audioTrack: options?.audio ?? 0,
+      subtitleTracks: tracks,
+      subtitleTrack: saved?.index ?? (e.level === 'episode' ? -1 : 0),
       previous: streamDetails(list[i - 1]),
       next: streamDetails(list[i + 1]),
       first: streamDetails(list[0])
     };
     secs = (pos ?? e.positionMs ?? 0) / 1000;
-    stopped = false;
-    this.showing = e.level === 'episode' ? [] : [{ text: words[0], start: 0, end: 1e7, alignment: 2 }];
+    stopped = !!paused;
+    this.showing = saved
+      ? [{ text: 'A new journey begins.', start: 0, end: 1e7, alignment: 2 }]
+      : e.level === 'episode'
+        ? []
+        : [{ text: words[0], start: 0, end: 1e7, alignment: 2 }];
     changed();
     reveal();
-    draw('toggle');
+    draw(saved && continuing ? 'subtitle' : 'toggle');
   }
   progress() {}
   stop() {
@@ -396,7 +457,8 @@ class DemoPlayer extends Player {
     if (kind === 'quality') this.stream.quality = value;
     else this.stream[kind + 'Track'] = value;
     if (kind === 'subtitle')
-      this.showing = value === -1 ? [] : [{ text: words[value], start: 0, end: 1e7, alignment: 2 }];
+      this.showing =
+        value === -1 ? [] : [{ text: words[value] || 'A new journey begins.', start: 0, end: 1e7, alignment: 2 }];
     changed();
   }
 }
@@ -416,6 +478,7 @@ function connect() {
   }
 }
 function scene() {
+  if (finder) return { key: 'Download subtitles', detail: finder.item.title };
   if (phase !== 'online') return { key: phase === 'waiting' ? 'Pairing code' : 'Setup', detail: '' };
   if (tab === 'My Camera')
     return {
@@ -630,6 +693,7 @@ function go(to, initial = false) {
   if (to === 'Up next') return endEpisode();
   sheet = { Subtitles: 'subtitle', Audio: 'audio', Quality: 'quality' }[to] || '';
   draw(sheet ? 'option' : 'toggle');
+  if (to === 'Download subtitles') findSubtitles(player.stream);
 }
 function endEpisode() {
   secs = player.stream.durationMs / 1000;
@@ -674,7 +738,7 @@ window.TvReview = {
   }
 };
 document.addEventListener('keydown', (e) => {
-  if (e.key === ' ' && player?.active && !viewer) {
+  if (e.key === ' ' && player?.active && !viewer && !(e.target instanceof HTMLInputElement)) {
     e.preventDefault();
     input('Toggle');
   }

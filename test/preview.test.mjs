@@ -1342,3 +1342,180 @@ test('clearing a partially watched season preserves unfinished episodes and the 
   await f.locator('[data-focus=watch]:focus').waitFor();
   assert.deepEqual(await states(), ['Unwatched', 'Unwatched', 'In progress', 'Unwatched']);
 });
+
+test('Home and detail navigation commit once, including reversals, pointer and reduced motion', async (t) => {
+  const b = await chromium.launch(process.env.CHROME_CHANNEL ? { channel: process.env.CHROME_CHANNEL } : {});
+  t.after(() => b.close());
+  const p = await b.newPage();
+  p.setDefaultTimeout(5000);
+  await p.goto(pathToFileURL(resolve(process.env.TV_PREVIEW || 'artifacts/BlackPearl-TV-Test.html')).href);
+  const f = p.frames()[1];
+  await f.waitForSelector('.home .hero');
+  for (const screen of ['Home', 'Series', 'Details']) {
+    if (screen !== 'Home') await p.locator('#jump').selectOption({ label: screen });
+    await f.waitForSelector('.hero .primary:focus');
+    const transition = await f.evaluate(async () => {
+      const main = document.querySelector('main');
+      const key = window.TvReview.input;
+      if (main.matches('.home')) key('Down');
+      const positions = new Set();
+      main.addEventListener('scroll', () => positions.add(main.scrollTop));
+      key('Down');
+      const dest = main.scrollTop;
+      const rect = document.activeElement.getBoundingClientRect();
+      const effect = main.getAnimations()[0]?.effect;
+      const duration = effect?.getTiming().duration;
+      await new Promise((resolve) => setTimeout(resolve, 240));
+      const settled = main.scrollTop;
+      const count = positions.size;
+      key('Up');
+      key('Down');
+      key('Up');
+      if (main.matches('.home')) key('Up');
+      await new Promise((resolve) => setTimeout(resolve, 220));
+      return {
+        dest,
+        settled,
+        duration,
+        count,
+        visible: rect.top >= 0 && rect.bottom <= innerHeight,
+        restored: main.scrollTop === 0 && document.activeElement.matches('.hero .primary')
+      };
+    });
+    assert.ok(transition.dest > 0 && transition.dest === transition.settled, screen);
+    assert.ok(
+      transition.count <= 1 && transition.duration <= 120 && transition.visible && transition.restored,
+      screen
+    );
+  }
+  await p.emulateMedia({ reducedMotion: 'reduce' });
+  await f.locator('.jump').click();
+  assert.ok(
+    await f.evaluate(
+      () =>
+        document.activeElement.matches('.chapters .card') &&
+        document.querySelector('.chapters').getBoundingClientRect().top === 0 &&
+        !document.querySelector('main').getAnimations().length
+    )
+  );
+  await p.keyboard.press('Escape');
+  await f.locator('.home .hero .primary:focus').waitFor();
+  await p.keyboard.press('ArrowDown');
+  const origin = await f.locator('.rail button:focus').getAttribute('data-focus');
+  await p.keyboard.press('Enter');
+  await f.locator('.detail .hero .primary:focus').waitFor();
+  await p.keyboard.press('Escape');
+  await f.locator('.rail [data-focus="' + origin + '"]:focus').waitFor();
+});
+
+test('online subtitles use the chosen movie or episode, restore focus and switch tracks while paused', async (t) => {
+  const b = await chromium.launch(process.env.CHROME_CHANNEL ? { channel: process.env.CHROME_CHANNEL } : {});
+  t.after(() => b.close());
+  const p = await b.newPage();
+  p.setDefaultTimeout(5000);
+  const errors = [];
+  p.on('pageerror', (e) => errors.push(e.message));
+  p.on('request', (r) => {
+    if (/^https?:/.test(r.url())) errors.push(r.url());
+  });
+  await p.goto(pathToFileURL(resolve(process.env.TV_PREVIEW || 'artifacts/BlackPearl-TV-Test.html')).href);
+  const f = p.frames()[1];
+  await f.waitForSelector('main');
+  const visit = (label) => p.locator('#jump').selectOption({ label });
+  const remote = (key) => p.locator('[data-key="' + key + '"]').click();
+  const control = (id) => f.locator('[data-focus="' + id + '"]');
+  const focused = (id) => f.locator('[data-focus="' + id + '"]:focus').waitFor();
+  await visit('Subtitles');
+  await remote('Up');
+  await remote('Up');
+  await focused('find-subtitles');
+  await remote('OK');
+  await focused('sub-result0');
+  await remote('Up');
+  await remote('OK');
+  await focused('sub-lang0');
+  await remote('Down');
+  await remote('Back');
+  await focused('sub-language');
+  await remote('Back');
+  await focused('find-subtitles');
+  await remote('Back');
+  await focused('subtitle');
+  await remote('OK');
+  await control('find-subtitles').click();
+  await control('sub-query').fill('Different title');
+  await control('sub-query').press('Enter');
+  await focused('sub-result0');
+  assert.match(await control('sub-result0').innerText(), /Different.title/);
+  await control('sub-language').click();
+  await f.getByRole('button', { name: 'Spanish', exact: true }).click();
+  await focused('sub-result0');
+  for (let i = 0; i < 5; i++) await p.keyboard.press('ArrowDown');
+  await focused('sub-result5');
+  assert.ok(
+    await control('sub-result5').evaluate(
+      (el) => el.getBoundingClientRect().bottom <= el.parentElement.getBoundingClientRect().bottom + 1
+    )
+  );
+  await remote('OK');
+  await focused('subtitle');
+  assert.match(await f.locator('#current-subtitle').innerText(), /Spanish\s+Downloaded/);
+  assert.ok(await f.locator('video').evaluate((v) => v.paused && v.currentTime === 1368));
+  await remote('OK');
+  await f.locator('.options button:focus').filter({ hasText: 'Downloaded' }).waitFor();
+  for (let i = 0; i < 7; i++) await p.keyboard.press('ArrowUp');
+  await focused('find-subtitles');
+  await remote('Down');
+  await remote('OK');
+  assert.equal(await f.locator('.caption').count(), 0);
+  await visit('Series');
+  await focused('play');
+  await remote('Right');
+  await remote('Right');
+  await remote('Right');
+  await focused('find-subtitles');
+  await remote('OK');
+  await focused('sub-result0');
+  assert.match(await control('sub-query').inputValue(), /S01E03/);
+  await remote('OK');
+  await focused('find-subtitles');
+  await control('play').click();
+  assert.match(await f.locator('#current-subtitle').innerText(), /Downloaded/);
+  await f.evaluate(() => window.TvReview.command({ controller: 'phone', request: 33, action: 'next' }));
+  assert.equal(await f.locator('#current-subtitle').innerText(), 'Off');
+  await visit('Download subtitles');
+  await focused('sub-result0');
+  await f.evaluate(() => {
+    const host = window.TvReview.host;
+    const ask = host.ask.bind(host);
+    host.ask = (type, m) =>
+      type === 'tv-subtitle-download'
+        ? new Promise((resolve) => {
+            window.finish = () => resolve({ subtitleKey: 'late', message: 'Too late' });
+          })
+        : ask(type, m);
+  });
+  await remote('OK');
+  await focused('sub-back');
+  await remote('Back');
+  await focused('find-subtitles');
+  await f.evaluate(() => window.finish());
+  await focused('find-subtitles');
+  assert.equal(await f.locator('.toast').count(), 0);
+  await f.evaluate(() => {
+    window.TvReview.host.ask = async () => ({ query: 'Sample', languages: ['fr'], results: [] });
+  });
+  await remote('OK');
+  await f.getByText(/No subtitles found/).waitFor();
+  await focused('sub-search');
+  await f.evaluate(() => {
+    window.TvReview.host.ask = async () => {
+      throw Error('Download allowance used.');
+    };
+  });
+  await remote('OK');
+  await f.getByText('Download allowance used.').waitFor();
+  await remote('Back');
+  await focused('find-subtitles');
+  assert.deepEqual(errors, []);
+});

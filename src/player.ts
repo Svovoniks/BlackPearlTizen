@@ -353,6 +353,11 @@ export class Player {
       if (s.kind !== 'hls' && (fallback || s.kind !== 'direct'))
         throw Error(s.note || 'The PC needs FFmpeg to play this video on TV.');
       this.stream = s;
+      if (options.subtitleKey) {
+        const selected = s.subtitleTracks?.[s.subtitleTrack];
+        if (selected) this.subtitleHint = { subtitleLanguage: selected.language, subtitleTitle: selected.title };
+        else this.notify('Saved on the PC, but this subtitle cannot be played on TV.');
+      }
       if (options.quality) this.quality = options.quality;
       const start = startTime(s, from);
       if (s.streamId !== token || (prepared?.direct && prepared.direct.start !== start)) {

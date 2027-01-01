@@ -2181,3 +2181,85 @@ video[hidden] + #app .camera-viewer {
     filter: brightness(0);
   }
 }
+
+.find-subtitles {
+  width: 100%;
+  justify-content: flex-start;
+  margin-bottom: 0.55vw;
+}
+.find-subtitles svg {
+  margin-right: 0.6vw;
+}
+.subtitle-veil {
+  background: #04070bba;
+}
+.subtitle-finder {
+  width: 65vw;
+  max-width: 65vw;
+  padding: 2.1vw;
+}
+.subtitle-finder .tray-top {
+  padding: 0 0 1.5vw;
+}
+.subtitle-finder .tray-top span {
+  color: var(--muted);
+  font-size: 1.12vw;
+  margin: 0.26vw 0 0 1vw;
+}
+.subtitle-finder form {
+  display: flex;
+  padding-bottom: 1.1vw;
+  border-bottom: 1px solid #ffffff24;
+  margin-bottom: 0.6vw;
+}
+.subtitle-finder input {
+  flex: 1;
+  min-width: 0;
+  background-color: #0004;
+  margin-right: 0.68vw;
+}
+.subtitle-finder input:focus {
+  background: var(--tint);
+}
+.subtitle-finder form button[type='button'] {
+  max-width: 18vw;
+}
+.subtitle-finder form span,
+.language-grid span,
+.subtitle-finder small {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.subtitle-finder .options {
+  max-height: 28vw;
+}
+.subtitle-finder .options button {
+  height: 5.25vw;
+  padding: 0 1.05vw;
+  background-color: #ffffff08;
+}
+.subtitle-finder .options strong {
+  margin-right: 0.85vw;
+}
+.subtitle-finder small {
+  display: block;
+  margin-top: 0.34vw;
+  font-size: 1.12vw;
+  opacity: 0.8;
+}
+.language-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-gap: 0.5vw;
+  max-height: 32vw;
+  overflow: auto;
+}
+.language-grid button {
+  margin: 0;
+  justify-content: flex-start;
+  padding: 0 0.85vw;
+}
+.language-grid [aria-pressed='true']:not(:focus) {
+  color: var(--accent);
+}

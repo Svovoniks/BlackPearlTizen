@@ -1,5 +1,11 @@
 # BlackPearl for Samsung TV
 
+## 0.1.13
+
+- Move between Home rows, seasons, episodes and related movies with shorter transitions. Focus lands immediately, even when you change direction.
+- Download subtitles from a movie or episode page, or choose **Subtitles → Search online** during playback. Pick a language and a release. The PC saves the file for later and the TV resumes at the same position with the new track selected.
+- Subtitle downloads use BlackPearl desktop **0.3.217 or later** and its OpenSubtitles.com allowance. Under **Settings → Profile** on the PC, enable **Allow watch history edits and subtitle downloads** for the paired TV. TVs with watch history edits already enabled have access.
+
 ## 0.1.12
 
 - The player now shows the selected audio and subtitle languages alongside details such as 5.1 and SDH. The subtitle button shows Off when subtitles are available but disabled.

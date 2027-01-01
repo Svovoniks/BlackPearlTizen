@@ -343,7 +343,9 @@ test(
       await atTop();
       // Measure once the sidebar and the down cue have settled after resizing or navigating.
       await tv.waitForFunction(() =>
-        ['nav', '.jump', '.jump svg', '.story'].every((q) => !document.querySelector(q).getAnimations().length)
+        ['nav', 'main.library', '.jump', '.jump svg', '.story'].every(
+          (q) => !document.querySelector(q).getAnimations().length
+        )
       );
       assert.ok(
         await tv.evaluate(() => {
@@ -429,7 +431,10 @@ test(
     await tv.keyboard.press('ArrowDown');
     await tv.locator('[data-focus=related0]:focus').waitFor();
     await tv.waitForFunction(() => document.querySelector('.chapters').getBoundingClientRect().top === 0);
-    assert.ok(await tv.evaluate(() => window.movedBetweenScreens), 'Down glides into the lower section');
+    assert.ok(
+      !(await tv.evaluate(() => window.movedBetweenScreens)),
+      'Down commits without painting intermediate rows'
+    );
     // Reverse in flight. No stale animation may move focus or finish on the wrong section.
     await tv.keyboard.press('ArrowUp');
     await tv.waitForFunction(() => document.querySelector('main').scrollTop < innerHeight);
@@ -783,10 +788,11 @@ test(
     await waitForJumpHint();
     assert.equal(await jumpHint.evaluate((hint) => getComputedStyle(hint, '::after').animationName), 'fill-hold');
     const startTop = await tv.locator('.home').evaluate((main) => main.scrollTop);
-    await tv.waitForFunction((start) => {
+    assert.ok(startTop > 0);
+    await tv.waitForFunction(() => {
       const main = document.querySelector('.home');
-      return main.querySelector('.hero .primary:focus') && main.scrollTop > 0 && main.scrollTop < start;
-    }, startTop);
+      return main.querySelector('.hero .primary:focus') && main.scrollTop === 0;
+    });
     await tv.keyboard.up('ArrowUp');
     await atTop();
     assert.equal(await heroArt.evaluate((img) => img.isConnected), true, 'Keep the Home artwork across a jump');

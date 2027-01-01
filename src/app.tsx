@@ -4,11 +4,11 @@ import QRCode from 'qrcode';
 import { Link, type Message } from './link';
 import { Player, nextDelaySeconds, playbackReplaced, time } from './player';
 import { selectedTrack, trackLabel } from './tracks';
+import { SubtitleSearch } from './online';
 import { Timeline } from './timeline';
 import { addressOf, manageScreenSaver, newCode, readPair, registerKeys, savePair, type Pair } from './platform';
 import { arrowShortcuts, focus, focusBelow, move, keyNames } from './navigation';
 import { Icon } from './icons';
-import { cancelScroll, destination } from './motion';
 import {
   append,
   category,
@@ -84,6 +84,7 @@ let loadId = 0,
 type Page = Shelf & {
   title: string;
   detail?: Message;
+  downloaded?: { id: string; key: string };
   hero?: Message;
   seasons?: Message[];
   refreshOnReturn?: boolean;
@@ -173,7 +174,39 @@ function prepareSelection() {
   else player.prepare();
 }
 document.addEventListener('focusin', prepareSelection);
+let finder: SubtitleSearch | undefined;
+function findSubtitles(item: Message) {
+  const playing = !!player?.active;
+  sheet = 'online';
+  finder = new SubtitleSearch(link!, item, playing, draw, back, ({ subtitleKey, message }) => {
+    sheet = '';
+    if (playing) {
+      const p = player!;
+      draw('subtitle');
+      reveal();
+      // Reopen with the new file so the PC can rebuild the track list and
+      // remove any previously burned captions without losing the queue.
+      run(p.open(item, p.position, { audio: item.audioTrack, subtitleKey }, true, p.paused));
+    } else {
+      page().downloaded = { id: item.id, key: subtitleKey };
+      draw('find-subtitles');
+    }
+    toast(message);
+  });
+  void finder.search();
+}
 function draw(id?: string) {
+  if (
+    finder &&
+    (sheet !== 'online' ||
+      finder.host !== link ||
+      finder.item !== (finder.playing ? player?.stream : page().hero) ||
+      player?.loading)
+  ) {
+    finder.cancel();
+    finder = undefined;
+    if (sheet === 'online') sheet = '';
+  }
   video.hidden = !player?.stream;
   render(<App />, root);
   if (!viewer && (id || (!busy && document.activeElement === document.body))) focus(id);
@@ -453,7 +486,7 @@ function remember() {
   const el = document.activeElement as HTMLElement;
   if (el?.dataset.focus && !el.closest('nav,[data-modal],.dock')) page().focus = el.dataset.focus;
   const main = document.querySelector('main.library');
-  if (main) page().scroll = destination(main);
+  if (main) page().scroll = main.scrollTop;
 }
 function restore() {
   draw(page().focus || (page().detail ? 'play' : tab === 'Mystery pick' ? 'draw' : 'first'));
@@ -783,7 +816,8 @@ async function play(e: Message, position?: number) {
     if (cameraMenu >= 0) page().focus = pickerId(cameraMenu);
     cameraMenu = -1;
   }
-  await player.open(e, position);
+  const saved = page().downloaded;
+  await player.open(e, position, saved && saved.id === e.id ? { subtitleKey: saved.key } : {});
 }
 // Autoplay, Next and changing streams can start long after the input timer expired.
 // Give visible controls a fresh timeout without showing them on every rebuffer.
@@ -831,6 +865,13 @@ function back() {
       selecting = false;
       return draw('camera-select');
     }
+  }
+  if (finder) {
+    if (finder.picking) return finder.chooseLanguage();
+    sheet = finder.playing ? 'subtitle' : '';
+    draw('find-subtitles');
+    if (player?.active) reveal();
+    return;
   }
   if (sheet) {
     const prior = sheet;
@@ -893,6 +934,11 @@ function input(key: string) {
     return viewer.reveal();
   }
   const description = document.activeElement as HTMLElement;
+  if (finder && ['Left', 'Right', 'Down', 'Up', 'OK'].includes(key)) {
+    if (key === 'OK') description.click();
+    else finder.navigate(key, description);
+    return;
+  }
   if (cameraMenu >= 0 && cameraGallery()) {
     if (key === 'OK') description.click();
     else if (key === 'Left' || key === 'Right') {
@@ -1020,9 +1066,10 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault();
     if (e.repeat || Date.now() < updateUntil) return;
     lastInput = Date.now();
+    if (finder && key === 'Cancel') return focus('sub-search');
     if (sheet === 'address' && key === 'Cancel') return back();
     const submit = e.target.form?.querySelector<HTMLButtonElement>('button[type="submit"]');
-    if (key === 'Done' && e.target.name === 'query') submit?.click();
+    if (key === 'Done' && (e.target.name === 'query' || e.target.name === 'subtitle-query')) submit?.click();
     else if (key === 'Done' && e.target.dataset.focus === 'address' && !pair) focus('tv-name');
     else submit?.focus();
     return;
@@ -1461,6 +1508,18 @@ function Actions({ item: e, detail = false }: { item: Message; detail?: boolean 
         >
           <Icon name={saving ? 'spinner' : e.watched ? 'restart' : 'check'} />
           Mark {watchStatus(!e.watched)}
+        </button>
+      )}
+      {detail && e.playable && link?.subtitleLanguages && (
+        <button
+          class="round"
+          data-focus="find-subtitles"
+          aria-label="Download subtitles"
+          title="Download subtitles"
+          aria-haspopup="dialog"
+          onClick={() => findSubtitles(e)}
+        >
+          <Icon name="subtitle" />
         </button>
       )}
       {e.homeSection === 'continue' && (
@@ -2313,7 +2372,6 @@ function CameraScrollbar() {
   }
 
   function beginScroll(main: HTMLElement) {
-    cancelScroll(main);
     if (cameraMenu >= 0) {
       // Dismiss before the document pointer handler can scroll back to
       // the picker. Keep focus in the grid when the menu disappears.
@@ -2611,7 +2669,16 @@ function Library() {
     <>
       <Navigation />
       <main
-        class={'library' + (p.detail ? ' detail' : p.filters.home && tab === 'Home' ? ' home' : '')}
+        class={
+          'library' +
+          (p.detail
+            ? ' detail'
+            : p.filters.home && tab === 'Home'
+              ? ' home'
+              : tab === 'My Camera'
+                ? ' gallery'
+                : '')
+        }
         key={p.key}
       >
         {p.detail ? (
@@ -2785,7 +2852,7 @@ function Playback({ p }: { p: Player }) {
           </div>
         </div>
       )}
-      {sheet && (
+      {sheet && !finder && (
         <div class="tray" key={sheet} data-modal role="dialog" aria-label={names[sheet]}>
           <div class="tray-top">
             <Icon name={sheet} />
@@ -2794,6 +2861,16 @@ function Playback({ p }: { p: Player }) {
               <Icon name="close" />
             </button>
           </div>
+          {sheet === 'subtitle' && link?.subtitleLanguages && (
+            <button
+              data-focus="find-subtitles"
+              class="find-subtitles"
+              aria-haspopup="dialog"
+              onClick={() => findSubtitles(s)}
+            >
+              <Icon name="Search" /> Search online
+            </button>
+          )}
           {!options.length && <p>No tracks available</p>}
           <div class="options">
             {options.map((t, i) => {
@@ -2838,6 +2915,7 @@ function App() {
       ) : (
         <Library />
       )}
+      {finder?.render()}
       {sheet === 'address' && <ChangeAddress />}
       {sheet === 'forget' && <ConfirmForget />}
       {(sheet === 'watch' || watchGroup()) && <WatchMenu item={page().hero!} />}

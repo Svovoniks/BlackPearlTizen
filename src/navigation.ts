@@ -1,4 +1,4 @@
-import { destination, scrollForFocus } from './motion';
+import { scrollForFocus } from './motion';
 
 // Use explicit row order for shelves and grids, geometry for variable-width controls.
 const controls =
@@ -40,7 +40,7 @@ function jumpToTop() {
   );
   if (!target) return;
   target.focus({ preventScroll: true });
-  scrollForFocus(main, 'scrollTop', 'jump', () => {
+  scrollForFocus(main, 'scrollTop', true, () => {
     main.scrollTop = 0;
   });
 }
@@ -68,7 +68,15 @@ function revealTarget(target: HTMLElement, main: HTMLElement) {
   const chapters = target.closest<HTMLElement>('.chapters');
   if (chapters && (firstRow || target.closest('.seasons') || !chapters.querySelector('.card'))) {
     // Reveal the heading as well as the focused control, even for a short season.
-    if (target.closest('.season-scroll')) target.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+    const tabs = target.closest<HTMLElement>('.season-scroll');
+    if (tabs) {
+      // scrollIntoView would also move the whole page before we align the heading.
+      const box = tabs.getBoundingClientRect(),
+        tab = target.getBoundingClientRect();
+      const pad = parseFloat(getComputedStyle(tabs).paddingLeft);
+      if (tab.left < box.left + pad) tabs.scrollLeft += tab.left - box.left - pad;
+      else if (tab.right > box.right - pad) tabs.scrollLeft += tab.right - box.right + pad;
+    }
     main.scrollTop = chapters.offsetTop;
     return;
   }
@@ -76,11 +84,12 @@ function revealTarget(target: HTMLElement, main: HTMLElement) {
     const section = target.closest('section');
     const row = target.closest('.rail');
     if (row && section) {
-      const bounds = section.getBoundingClientRect();
+      const top = section.offsetTop - main.scrollTop,
+        height = section.offsetHeight;
       // Keep a shelf heading and its posters together. Moving across it
       // should never change the vertical position of the library.
-      if (bounds.top < 0 || bounds.bottom > main.clientHeight + 1)
-        main.scrollTop += bounds.top - (main.clientHeight - bounds.height) / 2;
+      if (top < 0 || top + height > main.clientHeight + 1)
+        main.scrollTop = section.offsetTop - (main.clientHeight - height) / 2;
       const box = row.getBoundingClientRect(),
         tile = target.getBoundingClientRect();
       const pad = window.innerWidth * 0.004;
@@ -120,7 +129,29 @@ export function move(key: string) {
       const rect = e.getBoundingClientRect();
       return Math.abs(rect.left + rect.width / 2 - x);
     };
-    return select(cards.reduce((a, b) => (distance(a) <= distance(b) ? a : b)));
+    // Tiles are ordered left to right. Stop measuring after the nearest one.
+    let nearest = cards[0],
+      best = distance(nearest);
+    for (let i = 1; i < cards.length; i++) {
+      const next = distance(cards[i]);
+      if (next >= best) break;
+      nearest = cards[i];
+      best = next;
+    }
+    return select(nearest);
+  }
+  // A long track list scrolls under the fixed search button. Don't let
+  // a clipped option compete with the button for the next Up or Down.
+  if (!horizontal && current.closest('.tray')?.querySelector('.find-subtitles')) {
+    if (current.matches('.find-subtitles')) {
+      const next = document.querySelector<HTMLElement>(sign > 0 ? '.tray .options button' : '.tray-top button');
+      if (next) select(next);
+    } else if (parent?.matches('.options')) {
+      const next = sign > 0 ? current.nextElementSibling : current.previousElementSibling;
+      if (next instanceof HTMLButtonElement) select(next);
+      else if (sign < 0) focus('find-subtitles');
+    } else if (sign > 0) focus('find-subtitles');
+    return;
   }
   if (parent?.matches('.palettes')) {
     if (key === 'Up') return focus(parent.dataset.from || 'size');
@@ -260,7 +291,7 @@ export function arrowShortcuts(send: (key: string) => void) {
         if (key === 'Up' && remaining <= 0) return release(key, true);
         const action = key === 'Up' ? 'jump to top' : key === 'Right' ? 'select' : 'go back';
         const main = target?.closest('main.library');
-        if (key !== 'Up' || (main && destination(main) > 0)) {
+        if (key !== 'Up' || (main && main.scrollTop > 0)) {
           target?.classList.add('holding');
           hint.textContent = 'Hold to ' + action;
           hint.style.setProperty('--fill-ms', Math.max(0, remaining) + 'ms');

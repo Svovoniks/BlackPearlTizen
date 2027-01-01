@@ -14,6 +14,7 @@ export class Link {
   cameraFolders = false;
   cameraWarm = false;
   streamV1 = false;
+  subtitleLanguages?: string[];
   private peer = new RTCPeerConnection({ iceServers: [] });
   private control = this.peer.createDataChannel('remote-v1');
   private data = this.peer.createDataChannel('media-v1');
@@ -90,6 +91,8 @@ export class Link {
         this.cameraWarm = !!m.features?.includes('camera-warm-v1');
         this.camera = !!m.features?.includes('camera-v1');
         this.streamV1 = !!m.features?.includes('tv-stream-v1');
+        if (m.features?.includes('tv-subtitles-v1') && Array.isArray(m.subtitleLanguages))
+          this.subtitleLanguages = m.subtitleLanguages;
         if (!m.features?.includes('tv-targets-v1'))
           return this.fail('Update BlackPearl on the PC for TV support.');
         if (!pair) {
@@ -167,16 +170,20 @@ export class Link {
   send(m: Message) {
     if (!this.closed && this.control.readyState === 'open') this.control.send(JSON.stringify(m));
   }
-  ask(type: string, fields: Message = {}): Promise<Message> {
+  ask(type: string, fields: Message = {}, signal?: AbortSignal): Promise<Message> {
     const request = ++this.request;
     return new Promise((resolve, reject) => {
       if (this.closed) return reject(Error('PC offline'));
+      if (signal?.aborted) return reject(Error('Cancelled'));
+      const cancel = () => this.pending.get(request)?.reject(Error('Cancelled'));
+      signal?.addEventListener('abort', cancel);
       const timer = setTimeout(
         () => this.pending.get(request)?.reject(Error('PC request timed out.')),
-        type === 'watch' || type === 'tv-command' ? 60000 : 20000
+        type.startsWith('tv-subtitle-') ? 120000 : type === 'watch' || type === 'tv-command' ? 60000 : 20000
       );
       const clear = () => {
         clearTimeout(timer);
+        signal?.removeEventListener('abort', cancel);
         this.pending.delete(request);
       };
       this.pending.set(request, {
