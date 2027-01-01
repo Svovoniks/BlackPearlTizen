@@ -393,6 +393,8 @@
         if (e.key === 'ArrowRight' || e.key === 'ArrowLeft' || e.key === 'ArrowUp') app()?.release(e.key.slice(5));
       });
       window.addEventListener('blur', () => app()?.cancel());
+      // Keep the TV's selected button focused when the pointer enters full screen.
+      el('expand').onmousedown = (e) => e.preventDefault();
       el('expand').onclick = async () => {
         try {
           await area.requestFullscreen();

@@ -972,6 +972,59 @@ test('Up taps stay quiet and the optional hold jumps once, even on a repeating r
   await p.keyboard.up('ArrowUp');
 });
 
+test('Mystery pick counts the initial title, keeps history across visits and starts fresh on filter changes', async (t) => {
+  const b = await chromium.launch(process.env.CHROME_CHANNEL ? { channel: process.env.CHROME_CHANNEL } : {});
+  t.after(() => b.close());
+  const p = await b.newPage();
+  p.setDefaultTimeout(4500);
+  await p.goto(pathToFileURL(resolve(process.env.TV_PREVIEW || 'artifacts/BlackPearl-TV-Test.html')).href);
+  const f = p.frames()[1];
+  await f.waitForSelector('main');
+  await p.locator('#jump').selectOption({ label: 'Mystery pick' });
+  const control = (id) => f.locator('[data-focus="' + id + '"]');
+  const focused = (id) => f.locator('[data-focus="' + id + '"]:focus').waitFor();
+  const remote = (key) => p.locator('[data-key="' + key + '"]').click();
+  const title = () => f.locator('.mystery:not(.drawing) h1').innerText();
+  // Always choose the first eligible title on the first page.
+  await f.evaluate(() => (Math.random = () => 0));
+  await focused('draw');
+  const seed = await title();
+  await p.locator('#expand').click();
+  await p.waitForFunction(() => document.fullscreenElement?.id === 'screen');
+  await focused('draw');
+  await p.evaluate(() => document.exitFullscreen());
+  await remote('Right');
+  await remote('Right');
+  await focused('pickDetails');
+  await remote('OK');
+  await focused('play');
+  assert.equal(await control('find-subtitles').count(), 0);
+  await remote('Right');
+  await focused('watch');
+  await remote('Right');
+  await focused('return');
+  await remote('OK');
+  await focused('pickDetails');
+  assert.equal(await title(), seed);
+
+  await control('draw').click();
+  const second = await title();
+  assert.notEqual(second, seed);
+  await control('nav-Home').click();
+  await f.locator('main.home').waitFor();
+  await control('nav-Mystery pick').click();
+  assert.equal(await title(), second);
+  await control('draw').click();
+  const third = await title();
+  assert.equal(new Set([seed, second, third]).size, 3);
+  await remote('OK');
+  assert.equal(new Set([seed, second, third, await title()]).size, 4);
+  await control('kind').click();
+  assert.equal(await title(), second, 'Films can draw the first film again');
+  await control('draw').click();
+  assert.equal(await title(), seed);
+});
+
 test('Mystery pick restores the filters, result and focus across sections and ignores late draws', async (t) => {
   const b = await chromium.launch(process.env.CHROME_CHANNEL ? { channel: process.env.CHROME_CHANNEL } : {});
   t.after(() => b.close());
@@ -1470,16 +1523,21 @@ test('online subtitles use the chosen movie or episode, restore focus and switch
   assert.equal(await f.locator('.caption').count(), 0);
   await visit('Series');
   await focused('play');
+  assert.equal(await control('find-subtitles').count(), 0);
   await remote('Right');
   await remote('Right');
+  await focused('watch');
   await remote('Right');
+  await focused('return');
+  await control('play').click();
+  await control('subtitle').click();
+  await remote('Up');
   await focused('find-subtitles');
   await remote('OK');
   await focused('sub-result0');
   assert.match(await control('sub-query').inputValue(), /S01E03/);
   await remote('OK');
-  await focused('find-subtitles');
-  await control('play').click();
+  await focused('subtitle');
   assert.match(await f.locator('#current-subtitle').innerText(), /Downloaded/);
   await f.evaluate(() => window.TvReview.command({ controller: 'phone', request: 33, action: 'next' }));
   assert.equal(await f.locator('#current-subtitle').innerText(), 'Off');

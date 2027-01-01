@@ -1,5 +1,10 @@
 # BlackPearl for Samsung TV
 
+## 0.1.14
+
+- Mystery pick shows every matching title once before repeating. Changing a filter starts a fresh round. Switching sections keeps your place for the rest of the session.
+- Removed the Download subtitles button from film and episode details. You can still download subtitles during playback under **Subtitles → Search online**.
+
 ## 0.1.13
 
 - Move between Home rows, seasons, episodes and related movies with shorter transitions. Focus lands immediately, even when you change direction.

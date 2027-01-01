@@ -23,7 +23,6 @@ export class SubtitleSearch {
   constructor(
     readonly host: Link,
     readonly item: Message,
-    readonly playing: boolean,
     private draw: (id?: string) => void,
     readonly close: () => void,
     private saved: (response: Message) => void

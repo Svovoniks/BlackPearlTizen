@@ -9,7 +9,7 @@ const bundle = await build({
   format: 'esm',
   write: false
 });
-const { append, more, shelf, fits, drawPick, deck } = await import(
+const { append, more, shelf, fits, drawPick, recordPick, deck } = await import(
   'data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].contents).toString('base64')
 );
 
@@ -92,7 +92,40 @@ test('drawing again finds a different match beyond the first PC batch', async ()
       };
     }
   };
-  assert.equal((await drawPick(link, { pool: 1, length: 1, kind: 1, pick }, [], () => true)).id, 'new');
+  const d = { ...deck(), pool: 1, length: 1, kind: 1 };
+  recordPick(d, pick);
+  assert.equal((await drawPick(link, d, [], () => true)).id, 'new');
+});
+
+test('Mystery pick exhausts distinct matches across pages and Home before starting another round', async () => {
+  const d = deck();
+  const [a, b, c, extra] = ['a', 'b', 'c', 'extra'].map((id) => ({ id }));
+  const pages = [[a, b], [c, { ...a }], [{ id: 'missing', placeholder: true }]];
+  const link = {
+    async ask(type, { page = 0 }) {
+      return { total: 5, pageSize: 2, entries: pages[page] };
+    }
+  };
+  const home = [a, { ...b }, extra, { ...extra }];
+  recordPick(d, a);
+  for (const round of [['a'], []]) {
+    while (round.length < 4) {
+      const pick = await drawPick(link, d, home, () => true);
+      assert.notEqual(pick.id, d.pick.id);
+      recordPick(d, pick);
+      round.push(pick.id);
+    }
+    assert.deepEqual(round.sort(), ['a', 'b', 'c', 'extra']);
+  }
+});
+
+test('Mystery pick can repeat a sole match and returns nothing for an empty pool', async () => {
+  const d = deck();
+  const only = { id: 'only' };
+  const link = { ask: async () => ({ total: 0, entries: [] }) };
+  recordPick(d, only);
+  assert.equal(await drawPick(link, d, [only, { ...only }], () => true), only);
+  assert.equal(await drawPick(link, d, [], () => true), undefined);
 });
 
 const cameraBundle = await build({

@@ -55,10 +55,20 @@ export type Deck = {
   pool: number;
   kind: number;
   length: number;
+  seen: Set<string>;
   pick?: Message;
   message?: string;
 };
-export const deck = (): Deck => ({ pool: 0, kind: 0, length: 0 });
+export const deck = (): Deck => ({ pool: 0, kind: 0, length: 0, seen: new Set() });
+
+// Only commit titles that actually reach the screen. Pending draws share
+// the current history until a filter changes.
+export function recordPick(d: Deck, pick?: Message) {
+  d.pick = pick;
+  if (!pick) return;
+  if (d.seen.has(pick.id)) d.seen.clear();
+  d.seen.add(pick.id);
+}
 
 export function fits(e: Message, d: Deck) {
   if (e.placeholder || (d.kind && category(e) !== d.kind)) return false;
@@ -75,23 +85,28 @@ export function fits(e: Message, d: Deck) {
   return e.runtimeMinutes > 0 && e.runtimeMinutes <= (d.length === 1 ? 30 : 120);
 }
 const random = (n: number) => Math.floor(Math.random() * n);
-// Only ask for extra pages on an explicit draw. Start at a random page,
-// wrap once and stop as soon as there's an alternative to the current pick.
+// Start at a random page and stop at the first page with an unseen match.
+// Keep a candidate for the next round in case every page and Home are exhausted.
 export async function drawPick(link: Link, d: Deck, home: Message[], current: () => boolean) {
   const filters = d.pool === 1 ? { unwatched: true } : { category: d.kind };
   let first: Message | undefined;
+  let nextRound: Message | undefined;
   const pick = (items: Message[]) => {
     const matches = items.filter((e) => fits(e, d));
     first ??= matches[0];
     const others = matches.filter((e) => e.id !== d.pick?.id);
-    return others[random(others.length)];
+    const unseen = others.filter((e) => !d.seen.has(e.id));
+    if (unseen.length) return unseen[random(unseen.length)];
+    if (others.length) nextRound ??= others[random(others.length)];
   };
   const m = await link.ask('browse', filters);
+  if (!current()) return;
   const count = Math.max(1, Math.ceil(m.total / (m.pageSize || 40))),
     start = random(count);
-  for (let i = 0; i < count && current(); i++) {
+  for (let i = 0; i < count; i++) {
     const page = (start + i) % count;
     const entries = page === 0 ? m.entries : (await link.ask('browse', { ...filters, page })).entries;
+    if (!current()) return;
     const choice = pick(entries);
     if (choice) return choice;
   }
@@ -104,6 +119,8 @@ export async function drawPick(link: Link, d: Deck, home: Message[], current: ()
             ? ['suggestions', 'unwatched'].includes(e.homeSection)
             : true
       )
-    ) || first
+    ) ||
+    nextRound ||
+    first
   );
 }

@@ -21,6 +21,7 @@ import {
   lengths,
   more,
   poolNames,
+  recordPick,
   serial,
   shelf,
   types,
@@ -84,7 +85,6 @@ let loadId = 0,
 type Page = Shelf & {
   title: string;
   detail?: Message;
-  downloaded?: { id: string; key: string };
   hero?: Message;
   seasons?: Message[];
   refreshOnReturn?: boolean;
@@ -176,21 +176,15 @@ function prepareSelection() {
 document.addEventListener('focusin', prepareSelection);
 let finder: SubtitleSearch | undefined;
 function findSubtitles(item: Message) {
-  const playing = !!player?.active;
   sheet = 'online';
-  finder = new SubtitleSearch(link!, item, playing, draw, back, ({ subtitleKey, message }) => {
+  finder = new SubtitleSearch(link!, item, draw, back, ({ subtitleKey, message }) => {
     sheet = '';
-    if (playing) {
-      const p = player!;
-      draw('subtitle');
-      reveal();
-      // Reopen with the new file so the PC can rebuild the track list and
-      // remove any previously burned captions without losing the queue.
-      run(p.open(item, p.position, { audio: item.audioTrack, subtitleKey }, true, p.paused));
-    } else {
-      page().downloaded = { id: item.id, key: subtitleKey };
-      draw('find-subtitles');
-    }
+    const p = player!;
+    draw('subtitle');
+    reveal();
+    // Reopen with the new file so the PC can rebuild the track list and
+    // remove any previously burned captions without losing the queue.
+    run(p.open(item, p.position, { audio: item.audioTrack, subtitleKey }, true, p.paused));
     toast(message);
   });
   void finder.search();
@@ -198,10 +192,7 @@ function findSubtitles(item: Message) {
 function draw(id?: string) {
   if (
     finder &&
-    (sheet !== 'online' ||
-      finder.host !== link ||
-      finder.item !== (finder.playing ? player?.stream : page().hero) ||
-      player?.loading)
+    (sheet !== 'online' || finder.host !== link || finder.item !== player?.stream || player?.loading)
   ) {
     finder.cancel();
     finder = undefined;
@@ -653,7 +644,7 @@ async function load(liveSearch = false) {
           p.deck.pick =
             fresh.items.find((x) => x.id === prior.id && x.level === prior.level && fits(x, p.deck)) || prior;
         else if (!p.deck.message)
-          p.deck.pick = fresh.items.find((x) => x.homeSection === 'mystery') || fresh.items[0];
+          recordPick(p.deck, fresh.items.find((x) => x.homeSection === 'mystery') || fresh.items[0]);
       }
     }
     if (id !== loadId) return;
@@ -690,7 +681,10 @@ async function extend(p: Page) {
 async function reshuffle(field?: 'pool' | 'kind' | 'length') {
   const p = page(),
     d = { ...(p.drawing || p.deck), message: '' };
-  if (field) d[field] = (d[field] + 1) % { pool: poolNames, kind: types, length: lengths }[field].length;
+  if (field) {
+    d[field] = (d[field] + 1) % { pool: poolNames, kind: types, length: lengths }[field].length;
+    d.seen = new Set();
+  }
   p.drawing = d;
   const id = loadId;
   const current = () => p === page() && p.drawing === d && id === loadId;
@@ -700,7 +694,7 @@ async function reshuffle(field?: 'pool' | 'kind' | 'length') {
     if (!current()) return;
     if (!pick) d.message = 'Try a different type or length.';
     else if (pick.id === d.pick?.id) d.message = 'Only one match for these filters.';
-    d.pick = pick;
+    recordPick(d, pick);
     p.deck = d;
   } catch (e) {
     // A failed request cannot validate the new filters against the old pick.
@@ -816,8 +810,7 @@ async function play(e: Message, position?: number) {
     if (cameraMenu >= 0) page().focus = pickerId(cameraMenu);
     cameraMenu = -1;
   }
-  const saved = page().downloaded;
-  await player.open(e, position, saved && saved.id === e.id ? { subtitleKey: saved.key } : {});
+  await player.open(e, position);
 }
 // Autoplay, Next and changing streams can start long after the input timer expired.
 // Give visible controls a fresh timeout without showing them on every rebuffer.
@@ -868,7 +861,7 @@ function back() {
   }
   if (finder) {
     if (finder.picking) return finder.chooseLanguage();
-    sheet = finder.playing ? 'subtitle' : '';
+    sheet = 'subtitle';
     draw('find-subtitles');
     if (player?.active) reveal();
     return;
@@ -1508,18 +1501,6 @@ function Actions({ item: e, detail = false }: { item: Message; detail?: boolean 
         >
           <Icon name={saving ? 'spinner' : e.watched ? 'restart' : 'check'} />
           Mark {watchStatus(!e.watched)}
-        </button>
-      )}
-      {detail && e.playable && link?.subtitleLanguages && (
-        <button
-          class="round"
-          data-focus="find-subtitles"
-          aria-label="Download subtitles"
-          title="Download subtitles"
-          aria-haspopup="dialog"
-          onClick={() => findSubtitles(e)}
-        >
-          <Icon name="subtitle" />
         </button>
       )}
       {e.homeSection === 'continue' && (
